@@ -1,0 +1,23 @@
+{
+  "name": "laodou-tv",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "packageManager": "pnpm@10.34.9",
+  "scripts": {
+    "check:deps": "node scripts/check-deps.mjs",
+    "build": "pnpm -r --if-present build",
+    "typecheck": "pnpm -r --if-present typecheck && tsc --noEmit -p tsconfig.tests.json",
+    "test": "vitest run",
+    "check": "pnpm build && pnpm check:deps && pnpm typecheck && pnpm test"
+  },
+  "devDependencies": {
+    "@laodou/contracts": "workspace:*",
+    "@laodou/domain": "workspace:*",
+    "@types/node": "^22.15.0",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.4"
+  }
+}

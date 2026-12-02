@@ -1,0 +1,48 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+dist/
+build/
+out/
+release/
+coverage/
+*.tsbuildinfo
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+credentials*.json
+*secret*
+auth.json
+.tailscale*
+
+# Local databases
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.db
+*.db-wal
+*.db-shm
+
+# Large media & audio artifacts
+*.mp4
+*.mkv
+*.mov
+*.m4a
+*.wav
+*.pcm
+
+# OS, runtime & temp files
+.DS_Store
+*.log
+*.sock
+.tmp/
+tmp/

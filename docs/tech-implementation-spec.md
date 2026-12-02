@@ -1,0 +1,264 @@
+# 「老豆私人内参台」工程实现规格书（Tech Implementation Spec）
+
+> **文档状态**：正式工程实现基线（**v1.0** —— 经 Gemini + ChatGPT 两轮底层对抗评审定稿）  
+> **配套文档**：产品逻辑与阶段路线见 [architecture-and-mvp.md](./architecture-and-mvp.md)；显示光学与老花眼人因红线见 [display-spec.md](./display-spec.md)；后台与迷你专题周规范见 [02-admin-console-spec.md](./02-admin-console-spec.md)。  
+> **目标受众**：单人开发者与所有参与编码的 AI Agent。本文档锁死进程拓扑、IPC 协议、Phase 1 五表 DDL、媒体交付格式、按键/音频硬件处理及自动化防写崩契约，**写代码时以此文档为直接技术合同**。
+
+---
+
+## 1. 运行时进程拓扑与部署边界（Debian 13 + Intel N100）
+
+### 1.1 双 `systemd --user` 服务架构（单仓、同 UID `kiosk`）
+放弃“单 Electron 主进程包打天下”（防止重启 UI 杀掉 SQLite/转码/收件），同时避免跨用户操作 PipeWire 产生宽泛 `sudo` 胶水。整机仅保留一个自动登录 Xorg/Openbox 的专用 `kiosk` 用户，开启 `loginctl enable-linger kiosk`，拆分两个独立进程树：
+
+| systemd 用户单元 | 启动触发方式 | 权威职责边界 |
+| :--- | :--- | :--- |
+| **`edge-daemon.service`** | 挂到用户 `default.target`（`linger` 保障登录前即拉起，不等待 Xorg/PipeWire/外网） | 独立 **Node 22** 运行时；独占 `better-sqlite3`（Electron 升级无须重编原生模块）；Unix Socket 控制面；批次原子导入；排期与手选所有权；5 秒 Back 逃生键（异步 `systemctl --user --no-block restart tv-kiosk.service`）；图形会话可用时的 PipeWire HDMI 路由；以及绑定回环端口经 **`Tailscale Serve`** 直供的 `/inbox` 收件口与 `Vite + React + Tailwind` 3-Tab 后台 PWA（见 [02-admin-console-spec.md](./02-admin-console-spec.md)）。 |
+| **`tv-kiosk.service`** | Openbox 会话脚本导入实际 `DISPLAY` / `XAUTHORITY` 并验证 X 可连接后，拉起 `tv-session.target`（`PartOf=tv-session.target`） | 极薄 **Electron** 壳；1080p 大屏 UI；单 `<video>` 播放器；`app://kiosk/media/<sha256>` 只读流式媒体读取；前端纯 TS 模态焦点状态机。 |
+
+### 1.2 两条独立故障恢复线与安全隔离红线
+* **两条恢复指标分开验收**：
+  1. **杀掉 `edge-daemon`**：当前正在播放的本地视频**不断播、可继续 seek**；daemon 拉起重连后若仍为同一 `playbackId`，Kiosk 保持原 `<video>` 并回传最新进度。
+  2. **杀掉 `tv-kiosk`**：Electron 被终止时画面与声音会短暂中断，目标 **`≤ 1.5s`** 热重启拉起并从最近一次持久化检查点续播。
+* **同 UID 边界与未来隔离升级**：
+  * `edge-daemon` 与 `tv-kiosk` 必须处于独立 cgroup，严禁写 `PartOf=` 或 `BindsTo=` 把 daemon 生命周期绑死在 Kiosk 上；
+  * Phase 1 仅导入 Mac 预处理的可信本地批次，N100 不执行外部网页加载、在线下载或转码；
+  * 后续若接入外部官方播放页，强制使用独立 Electron session + `sandbox: true` + `contextIsolation: true` + `nodeIntegration: false` + 无 preload，默认拒麦克风与弹窗，不注册 `app://kiosk/media/` 协议；
+  * 一旦开放自动处理收件里的任意第三方链接或在线 FFmpeg 转码，下载与转码必须拆入**独立低权限按任务 worker**（仅给作业目录与受限出网权限，物理隔离 SQLite、`$XDG_RUNTIME_DIR` 与图形会话）。
+
+---
+
+## 2. 控制面通信合同与本地媒体读取协议
+
+### 2.1 Unix Stream Socket + 有长度上限的 NDJSON（仅 3 个方法 + 1 种推送）
+* **通信路径**：`$XDG_RUNTIME_DIR/laodou-tv/control.sock`（私有目录权限 `0700`），仅 Electron `main` 连接；`preload.cjs` 仅向 `renderer` 暴露列明的少量安全方法。
+* **连接策略**：每条消息做运行时 schema 校验（`packages/contracts`）；同一时刻只接受一个活跃 Kiosk 连接，新连接替换旧连接；Phase 1 每次状态变更直接推完整 `snapshot`（8–12 集目录极小，省掉增量补发与重放 bug）。
+
+| 方向 | 方法 / 消息 | 精确契约 |
+| :--- | :--- | :--- |
+| Kiosk ➔ daemon | `attach(protocolVersion)` | 在同一有序连接上先回完整 `snapshot`，再推后续变更。协议不兼容返回明确错误；断线重连一律重新 `attach`。 |
+| Kiosk ➔ daemon | `select(commandId, daemonEpoch, revision, itemId, startMode)` | `startMode`: `'resume' \| 'fromStart'`。事务内校验可播性、写动作凭据、生成新 `playbackId` 与手选所有权，**SQLite 提交后才返回 ACK**。 |
+| Kiosk ➔ daemon | `report(playbackId, seq, observation)` | `observation` 仅三种：`'checkpoint' \| 'ended' \| 'failed'`。`checkpoint` 带位置与播放意图，约每 5 秒及暂停/seek 时保存；`seq` 在当前连接内单调递增。 |
+| daemon ➔ Kiosk | `snapshot` | 含 `daemonEpoch`、`revision`、可播目录、固定「继续看」入口、当前播放状态（`playbackId`、`itemId`、`assetSha256`、`resumePositionMs`、`playIntent`）。 |
+
+**核心 ID 防错语义**：
+* `daemonEpoch`：daemon 每次启动重新生成；`revision` 在当前 epoch 内对目录或播放决策严格递增（周期性检查点只落盘不升 revision）。Kiosk 收到旧快照直接丢弃。
+* `playbackId`：标识一次播放决策并持久化。旧片的 `ended`、旧连接的报告、重复结束事件均无法推进当前排期。
+* `commandId`：先查 SQLite 持久凭据再校 epoch/revision，覆盖**「事务已提交、ACK 丢失、daemon 又重启」**组合故障（同 ID 同载荷返原凭据，同 ID 不同载荷拒绝）。**界面画面只认最新 `snapshot`**，绝不让迟到 ACK 把已切走的节目切回来。
+* **双时钟铁律**：排期与 `night_id` 用墙钟（`Asia/Shanghai`）；长按计时、1.5s 屏障、超时与重试间隔一律用单调时钟（`process.hrtime.bigint()` / `performance.now()`）。
+
+### 2.2 本地受控媒体协议：`app://kiosk/media/<sha256>`
+* 仅在可信 Electron session 上通过 `protocol.handle` 注册（`stream: true`），严禁整片 `readFile`。
+* Electron `main` 根据最新 `snapshot` 维护**已发布哈希的内存白名单**，将 64 位小写 hex 哈希直接映射到固定根目录 `/srv/tv-media/objects/<sha256>.mp4`（`lstat` 校验仅接受普通文件、拒绝符号链接；daemon 断连期间保留白名单与当前播放器）。
+* 使用成熟 `range-parser` 严格实现流式 Range 语义：
+  * 无 `Range` 的 `GET` ➔ `200 OK`；
+  * 有效单区间 `Range` ➔ `206 Partial Content` + 正确 `Content-Range` / `Content-Length`；
+  * 不可满足区间 ➔ `416 Range Not Satisfiable`；
+  * 完整支持 `HEAD`，请求中止时立即销毁文件流。
+
+---
+
+## 3. SQLite Phase 1 五张核心表 DDL 与向后兼容迁移契约
+
+Phase 1 仅建 **5 张核心表**（Phase 2 收件上线与外源投递再按加法迁移增 `inbox`、`campaign_revisions`、`campaign_episodes`；独立下载重试时再增 `jobs`；整版配置发布时再增 `config_revisions`）。所有时间戳为毫秒整数；**每个写连接必设 `PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;`**；所有迁移按顺序短事务执行并同事务更新 `PRAGMA user_version`；活库备份走 SQLite Online Backup API。
+
+```sql
+-- Migration 001 (PRAGMA user_version = 1)
+CREATE TABLE sources (
+  source_key      TEXT PRIMARY KEY,
+  display_name    TEXT NOT NULL,
+  license_state   TEXT NOT NULL CHECK (license_state IN (
+                    'offline_authorized', 'official_player_only', 'pending_review', 'topic_only'
+                  )),
+  permission_note TEXT NOT NULL,
+  created_at_ms   INTEGER NOT NULL
+);
+
+CREATE TABLE items (
+  item_id         TEXT PRIMARY KEY,
+  source_key      TEXT NOT NULL REFERENCES sources(source_key),
+  external_key    TEXT NOT NULL,
+  title           TEXT NOT NULL,
+  series          TEXT,
+  series_order    INTEGER,
+  asset_sha256    TEXT NOT NULL CHECK (length(asset_sha256) = 64),
+  bytes           INTEGER NOT NULL CHECK (bytes > 0),
+  duration_ms     INTEGER NOT NULL CHECK (duration_ms > 0),
+  integrated_lufs REAL,
+  true_peak_dbtp  REAL,
+  ready_state     TEXT NOT NULL CHECK (ready_state IN ('ready', 'disabled')),
+  imported_at_ms  INTEGER NOT NULL,
+  UNIQUE (source_key, external_key)
+);
+
+CREATE TABLE play_progress (
+  item_id         TEXT PRIMARY KEY REFERENCES items(item_id),
+  asset_sha256    TEXT NOT NULL,
+  position_ms     INTEGER NOT NULL CHECK (position_ms >= 0),
+  updated_at_ms   INTEGER NOT NULL
+);
+
+CREATE TABLE events (
+  event_id        TEXT PRIMARY KEY, -- select 命令直接用 commandId 实现耐久幂等
+  occurred_at_ms  INTEGER NOT NULL,
+  night_id        TEXT NOT NULL,    -- 按 Asia/Shanghai 中午 12:00 切分 YYYY-MM-DD
+  kind            TEXT NOT NULL,
+  origin          TEXT NOT NULL CHECK (origin IN ('user_app_key', 'auto_playout', 'synthetic_healthcheck')),
+  item_id         TEXT REFERENCES items(item_id),
+  payload_json    TEXT NOT NULL
+);
+CREATE INDEX idx_events_night_origin ON events (night_id, origin);
+
+CREATE TABLE app_state (
+  singleton_id             INTEGER PRIMARY KEY CHECK (singleton_id = 1),
+  current_playback_id      TEXT,
+  current_item_id          TEXT REFERENCES items(item_id),
+  play_intent              TEXT NOT NULL CHECK (play_intent IN ('playing', 'paused', 'idle')),
+  manual_ownership         INTEGER NOT NULL DEFAULT 0 CHECK (manual_ownership IN (0, 1)),
+  resume_position_ms       INTEGER NOT NULL DEFAULT 0 CHECK (resume_position_ms >= 0),
+  last_successful_play_ms  INTEGER,
+  updated_at_ms            INTEGER NOT NULL
+);
+```
+
+### 双槽回滚与 Schema 迁移铁律（防回滚死循环）
+1. **常规发版强制走“向后兼容（Expand-and-Contract）”迁移**：候选版发布前，必须用**真实 `last-good` 旧二进制**对迁移后的库验证日常读写（继续看、选片、配置读取、枚举与 JSON 解析）。UI 与 daemon 各自声明支持协议区间。
+2. **破坏性迁移隔离试跑**：确需破坏性变更时，暂停写入 ➔ 取一致快照 ➔ 候选版在隔离快照库试跑烟测（期间 `/inbox` 返回 `503` 可重试错误，防止“已确认但回滚消失”）➔ 原子切换引用匹配代码槽与数据库代次的部署清单。**60 秒自动回滚只涵盖兼容库和未开放写入的候选库。**
+
+---
+
+## 4. 播放器引擎、HDMI 音频恢复、遥控器分流与大屏状态机
+
+### 4.1 播放器：`PlayerAdapter` 抽象 + Electron 单 `<video>`
+* Phase 1–2 统一使用 Electron 单 `<video>` 承载标准 `H.264/AAC MP4`，定义抽象接口 `PlayerAdapter`（`load(asset, positionMs, playbackId)`、`setPlayIntent`、`seek`、`onFirstFrame`、`onCheckpoint`、`onEnded`、`onError`）。
+* **N100 交付实测门禁**：打包后真实 Electron 接电视播放 1080p60 高运动羽球样片 ≥ 1 小时，采集丢帧、长停顿、CPU 温度与余量（对照 VA-API 与软解、对照可预期后台负载；区分 60Hz 下 25/50fps 节奏与真实掉帧）。仅当 Chromium 在固定格式下仍持续掉帧或音频不可恢复时，才切 `mpv`（且采用**“mpv 正片全屏、Electron 阅读页分时接管”**，绝不做透明双窗 + `picom`）。
+* **消黑闪**：换片、seek、输出重建期间用暖炭灰底或静态封面遮住 `<video>`，等待 `requestVideoFrameCallback` 有效首帧后再揭开（`loadedmetadata` 与 `play()` 均早于画面就绪）。
+
+### 4.2 MStar 老电视 HDMI 热插拔音频恢复状态机
+1. 监听 DRM 连接器与 PipeWire 事件后先做消抖；
+2. 按物理设备路径 + connector + EDID 组合定位目标 HDMI Sink（不单靠公版名 `MStar Demo` 或动态数字 ID）；
+3. **重验证完成前保持节目静音**（严禁声音漏到机身其他音频口或半夜爆音）；
+4. 显式迁移并验证**当前活跃播放流**的连接（单靠 `wpctl set-default` 无法保证旧流已迁），失败则按当前 `playbackId` 的位置与播放意图做有限次输出重建；
+5. 路由验证成功后，严格按进入前保存的用户音量、淡出进度或 PTT 静音原因恢复，绝不无脑拉满音量。
+
+### 4.3 2.4G 遥控器 `evdev` 分流与大屏防穿层状态机
+* **实测驱动硬件分流**（采购时先用 `evtest` 枚举所有 HID 节点，淘汰按下即发 `down+up` 的劣质遥控器；用精确 `VID/PID` `udev` 规则授权，不给整机 `input` 组）：
+  * **首选硬件形态**：方向/OK 在常规键盘节点（走 X11 天然兼容官方网页），PTT 在独立 `consumer-control` 节点（由 daemon 独占捕获）；返回键短按在释放时提交，5 秒长按触发重启并吞掉后续释放；
+  * 过滤 `EV_KEY` 值为 `2` 的长按重复事件；遇拔接收器、`SYN_DROPPED`、会话断开或录音超时立即中止采集并重新同步物理键状态。
+* **前端纯 TS 有限状态机（`packages/domain`）**：
+  * 焦点全部用**稳定业务 ID**（`itemId`、分支 `role`）与邻接表建模，顶层 modal 独占按键消费；所有副作用命令携带 `surfaceEpoch / playbackId / questionId` 防旧回调篡改新状态；
+  * **双重防穿层屏障**：① 常规切层启用 `requireKeyUpBeforeAccept` 挡住切层前已按住的键；② **片尾超时自动续播额外启用 `1.5s` 单调时钟 `OK` 保护屏障**，彻底挡住第 13 秒的全新 `OK` 按下误暂停新片（手选入片仍保持即时响应）；
+  * **外部窗口切回**：关闭外部音源 ➔ 激活本地全屏 ➔ 实测 X11 活动窗口与 Electron 焦点均已归位 ➔ 清空旧输入 ➔ 恢复播放。
+* **启动验收与日常巡检分离**：新版本启动看门狗用已知本地样片核查前端挂载 + 合成导航 + 递增 `presentedFrames`/`mediaTime`（合成事件标 `synthetic_healthcheck` 绝不进偏好统计）；日常巡检按当前模式（播放/暂停/阅读页/音频节目）分别判定，因 HDMI 切换器可能保持 EDID/HPD，不将“关电视掉 HPD”当作唯一判停前提。
+
+---
+
+## 5. Mac 离线素材包规范与 N100 原子导入流水线
+
+### 5.1 媒体卷目录布局与 `manifest.json` 合同
+媒体卷挂载在独立分区 `/srv/tv-media/`（应用启动与导入前须校验挂载点与预期卷标识，未挂载绝不写入根分区）：
+
+```text
+/srv/tv-media/
+├── incoming/
+│   └── launch-01/
+│       ├── manifest.json
+│       └── files/
+│           └── <64位小写sha256>.mp4
+└── objects/
+    └── <64位小写sha256>.mp4
+```
+
+```json
+{
+  "manifestVersion": 1,
+  "batchId": "launch-01",
+  "profile": "tv-sdr-v1",
+  "items": [
+    {
+      "sourceKey": "local-authorized",
+      "externalKey": "waterways-s01e01",
+      "series": "河道讲古",
+      "title": "河水点解会转弯",
+      "order": 10,
+      "sha256": "<64位小写十六进制>",
+      "bytes": 398742016,
+      "durationMs": 1428200,
+      "audio": {
+        "integratedLufs": -16.1,
+        "truePeakDbtp": -1.8,
+        "lraLu": 8.4
+      }
+    }
+  ]
+}
+```
+*(约束：清单中严禁出现任意自由文件路径或外部 URL；所有统计值均取自最终交付 MP4。)*
+
+### 5.2 Mac 端 `tools/media/prepare-media` 固定流水线
+1. **视频标准化**：仅接收已知逐行 SDR 素材（色彩标记有歧义即停机核对）；显式映射单视频 + 单对白音轨，保留原片烧录字幕，输出 `H.264 8-bit yuv420p`、BT.709、方形像素、`≤ 1920×1080`、保留合规源帧率且 `≤ 60fps`，封装加 `-movflags +faststart`。
+2. **两遍响度归一化**：两遍采用完全一致的音轨与立体声下混；Pass 1 `loudnorm` 取测量 JSON，Pass 2 传入 `measured_I / LRA / TP / thresh / offset`，目标 `I=-16`、`TP=-2`，输出 `AAC-LC 2ch 48kHz`；记录是否回退到 dynamic 模式，明显动态压缩素材标出人工抽听。
+3. **最终解码复测**：对产出 MP4 完整解码复测，`integratedLufs` 需落入 `-16 ± 1 LU`，**硬门槛 `True Peak ≤ -1.5 dBTP`**（AAC 编码后超峰则用更保守 TP 重跑并复测；静音或解码失败直接报错），全通过后计算 SHA-256 并写出 `manifest.json`。
+
+### 5.3 N100 端 `edge-admin import <batchId>` 原子发布
+* 将导入请求交由运行中的 `edge-daemon` 执行：验挂载卷 ➔ 验清单 schema 与 `sourceKey` 授权状态（仅 `offline_authorized`）➔ 校验普通文件、大小、SHA-256 与媒体编码参数；
+* 整批全部通过后，在**同一文件系统**原子改名发布至 `objects/<sha256>.mp4` 并 `fsync` 文件及目录 ➔ 最后在**单个短 SQLite 事务**内提交全批 `items`；
+* 任一文件损坏则整批不可见；同 `(sourceKey, externalKey)` 且同哈希重复导入幂等成功，同键不同内容报冲突拒绝覆盖。
+
+---
+
+## 6. 粤语语音流式链路与验证合同（Phase 3 启用）
+
+* **明确离线与在线边界**：
+  * **断网时**：仅**「免开口一键追问胶囊」**（自带本地 `card_id` 与预生成粤语音频）可 100% 离线秒答；
+  * **在线按住 PTT 时**：按下瞬间静音暂停本机并打开明确选定的遥控器麦克风（音频仅留有界内存，设最长时长上限），流式送 `Fun-ASR`；松键停录并排空已采音频。
+* **从 `PTT_UP` 起算的两档时延预算**：
+  * **`≤ 2.5s`（本地概念卡命中）**：按节目、时间轴、实体别名与提问意图路由——静态概念问句（*“ASML 系乜”*）直出已审文字与本地音频；时效问句（*“ASML 今日有咩新限制”*）强制绕过概念卡走 L3；
+  * **`≤ 8.0s`（L3 联网取证，首句实质解答起播）**：预算分配为识别收尾 `1.0s` + 取证 `3.0s` + 事实组装核验 `1.2s` + 首句 `CosyVoice`（如 `cosyvoice-v2` `longanyue`）合成起播 `1.8s` + `1.0s` 抖动余量。**禁止先播“我帮你查吓”掩盖首句延迟**；
+  * **8 秒超时兜底**：立即封杀该 `questionId` 的检索、生成与音频队列，仅呈已核实层或播本地固定音频「呢条暂时查唔实」，并核对 `playbackId` 恢复原片。
+* **按句核验与流式播报**：离线生成与在线问答共享句子级合同——每句绑定来源/日期/适用条件，校验人名、数字、单位、否定词、条件词通过后才送 TTS 合成入有界 PCM 队列（缓存键含审核文本、规则版本、音色、模型、语速与音频处理版本）；`Back` / 新 PTT / 换片同步清空旧队列。
+
+---
+
+## 7. Monorepo 目录结构与 5 条自动化防写崩契约（`pnpm check`）
+
+### 7.1 `pnpm workspaces` 精确目录结构
+```text
+pnpm-workspace.yaml
+pnpm-lock.yaml
+package.json                       # 固定 Node 22 + pnpm，根目录 pnpm check 一键验收
+tsconfig.base.json
+
+apps/
+├── edge-daemon/                   # 独占 better-sqlite3，不装 Electron
+│   ├── src/{db,rpc,playout,import,platform}/
+│   └── migrations/                # 唯一数据库迁移目录 (001_init.sql ...)
+├── tv-kiosk/                      # Electron 沙箱壳，不导入 Node/Debian 设备代码到 renderer
+│   └── src/{main,preload,renderer}/
+└── admin-web/                     # Vite + React + Tailwind 3-Tab 后台静态产物（由 edge-daemon 托管）
+
+packages/
+├── contracts/                     # RPC、snapshot、manifest 运行时 schema 与 TS 类型
+└── domain/                        # 纯 TS 状态机 reducer、营业夜、强意图统计（零 I/O）
+
+tools/
+└── media/                         # Mac 端 prepare-media 固定 FFmpeg 标准化脚本
+
+tests/
+└── contracts/                     # 五条跨模块自动化契约测试与短 MP4 夹具
+
+deploy/debian/
+├── systemd/user/                  # edge-daemon.service / tv-kiosk.service / tv-session.target
+└── session/                       # Openbox 会话启动脚本（导入 DISPLAY 后拉起 tv-session.target）
+```
+*依赖规则*：仅允许 `apps/*`、`tools/*` 依赖 `packages/*`，`domain` 可依赖 `contracts`；内部依赖用 `workspace:*`；`preload` 单独打包为 `preload.cjs`；Mac 本机 Node 构建原生模块供开发测试，Debian 交付物在 Linux x64 构建，严禁直接拷 Mac 的 `node_modules` 上机。
+
+### 7.2 建仓第 1 周必须先落地的 5 条自动化契约测试（Mac CI 无需真电视即可秒跑）
+
+| 契约编号 | 测试载体 | 必须断言的硬结果 |
+| :--- | :--- | :--- |
+| **契约 1：输入屏障与诚实统计** | 假时钟 + `packages/domain` 生产状态机 | 第 11s 聚焦分支、第 12s 超时续播、**第 13s 全新 `OK` 被 1.5s 屏障吞掉**，屏障结束后下次新按键生效；合成健康检查与自动轮播跑满 6 小时，强意图计数严格为 `0`。 |
+| **契约 2：RPC 断线与耐久幂等** | 真实 Unix Socket + 临时 SQLite | `select` 提交后丢弃 ACK 并重启 daemon，重发同一 `commandId` 仅产生一次选择；喂旧 `playbackId` 的 `ended` 事件，当前节目不动。 |
+| **契约 3：素材导入原子性** | 生产导入入口 + 小 MP4 夹具 | 损坏批次中任一文件，全批不可见；注入改名后、SQLite 提交前的崩溃，重跑只发布一次；同键不同内容报冲突。 |
+| **契约 4：真 Electron 媒体与恢复** | Mac Electron Runner + 短 MP4 | 通过正式 `app://kiosk/media/<sha256>` 加载并验证 Range 与临近片尾 seek；停掉 daemon 后仍能 seek 并继续播；重启 Kiosk 从刚落盘检查点续播同一节目。 |
+| **契约 5：兼容迁移与回滚门禁** | 磁盘旧库夹具 + 迁移脚本 | 从 v1 旧库夹具执行新迁移后，用旧版读写路径验继续看与选片不崩；遇不支持的更高 schema 版本明确报错退出。 |
