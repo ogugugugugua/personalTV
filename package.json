@@ -16,8 +16,14 @@
   "devDependencies": {
     "@laodou/contracts": "workspace:*",
     "@laodou/domain": "workspace:*",
+    "@laodou/edge-daemon": "workspace:*",
     "@types/node": "^22.15.0",
     "typescript": "^5.8.3",
     "vitest": "^3.1.4"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "better-sqlite3"
+    ]
   }
 }
