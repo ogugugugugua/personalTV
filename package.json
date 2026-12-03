@@ -17,13 +17,16 @@
     "@laodou/contracts": "workspace:*",
     "@laodou/domain": "workspace:*",
     "@laodou/edge-daemon": "workspace:*",
+    "@laodou/tv-kiosk": "workspace:*",
     "@types/node": "^22.15.0",
     "typescript": "^5.8.3",
     "vitest": "^3.1.4"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
-      "better-sqlite3"
+      "better-sqlite3",
+      "electron",
+      "esbuild"
     ]
   }
 }

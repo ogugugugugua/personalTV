@@ -1,0 +1,36 @@
+{
+  "name": "@laodou/tv-kiosk",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/main/main.js",
+  "types": "./dist/main/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/main/index.d.ts",
+      "default": "./dist/main/index.js"
+    },
+    "./electron": {
+      "types": "./dist/main/main.d.ts",
+      "default": "./dist/main/main.js"
+    }
+  },
+  "bin": {
+    "tv-kiosk": "./dist/main/main.js"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.preload.json && tsc --noEmit -p tsconfig.renderer.json"
+  },
+  "dependencies": {
+    "@laodou/contracts": "workspace:*",
+    "@laodou/domain": "workspace:*",
+    "range-parser": "^2.0.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/range-parser": "^1.2.7",
+    "electron": "^45.6.1",
+    "esbuild": "^0.28.2"
+  }
+}

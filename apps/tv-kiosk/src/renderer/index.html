@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080, initial-scale=1.0" />
+    <title>老豆私人内参台</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main
+      id="app"
+      class="kiosk-root"
+      data-mode="booting"
+      data-playback-id=""
+      data-item-id=""
+      data-play-intent="idle"
+      data-curtain="covered"
+      data-shelf-open="false"
+      data-connection="disconnected"
+    >
+      <video id="player-video" class="player-video" playsinline preload="auto"></video>
+
+      <!-- Warm-charcoal curtain prevents black flashes until requestVideoFrameCallback fires -->
+      <div id="curtain" class="curtain" data-curtain-state="covered" aria-hidden="true"></div>
+
+      <!-- Minimal pause / status indicator inside 6% safe margin -->
+      <div id="status-overlay" class="status-overlay is-hidden" aria-live="polite">
+        <div class="status-badge">
+          <span id="status-label" class="status-label">已暂停</span>
+          <span id="status-title" class="status-title"></span>
+        </div>
+        <div id="barrier-hint" class="barrier-hint is-hidden">请稍等，正在准备节目</div>
+      </div>
+
+      <!-- Empty / offline recovery screen shown only when no playback is active -->
+      <section id="empty-screen" class="empty-screen is-hidden" aria-live="polite">
+        <div class="empty-card">
+          <h1 id="empty-heading" class="empty-heading">正在连接老豆私人内参台</h1>
+          <p id="empty-detail" class="empty-detail">接通后将自动从上次进度续播</p>
+        </div>
+      </section>
+
+      <!-- Magazine Shelf modal: fixed 1180x780 centered within 1920x1080 safe zone -->
+      <div id="shelf-backdrop" class="shelf-backdrop is-hidden">
+        <section id="shelf-modal" class="shelf-modal" role="dialog" aria-label="选集与续播">
+          <header class="shelf-header">
+            <h1 class="shelf-heading">老豆今天看哪一集</h1>
+            <p class="shelf-subheading">上下选择 · 按确定键开始播放 · 按返回键回到节目</p>
+          </header>
+          <ul id="shelf-list" class="shelf-list"></ul>
+        </section>
+      </div>
+    </main>
+
+    <script src="./renderer.js"></script>
+  </body>
+</html>
