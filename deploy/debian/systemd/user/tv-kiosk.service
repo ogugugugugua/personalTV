@@ -1,0 +1,25 @@
+[Unit]
+Description=Laodou Private TV Kiosk (Electron 1080p UI)
+PartOf=tv-session.target
+After=tv-session.target edge-daemon.service
+Wants=edge-daemon.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/laodou-tv
+Environment=NODE_ENV=production
+Environment=TZ=Asia/Shanghai
+Environment=ELECTRON_OZONE_PLATFORM_HINT=x11
+Environment=LAODOU_MEDIA_ROOT=/srv/tv-media
+Environment=LAODOU_OBJECTS_DIR=/srv/tv-media/objects
+Environment=LAODOU_CONTROL_SOCKET=%t/laodou-tv/control.sock
+EnvironmentFile=-%h/.config/laodou-tv/env
+ExecStart=/opt/laodou-tv/apps/tv-kiosk/node_modules/.bin/electron /opt/laodou-tv/apps/tv-kiosk/dist/main/main.js --fullscreen=true
+Restart=always
+RestartSec=0.3
+TimeoutStopSec=3
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=tv-session.target

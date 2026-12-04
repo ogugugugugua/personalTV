@@ -1,0 +1,24 @@
+[Unit]
+Description=Laodou Private TV Edge Daemon (SQLite & Playout Control)
+After=local-fs.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/laodou-tv
+Environment=NODE_ENV=production
+Environment=TZ=Asia/Shanghai
+Environment=LAODOU_MEDIA_ROOT=/srv/tv-media
+Environment=LAODOU_STATE_DIR=/var/lib/laodou-tv
+Environment=LAODOU_CONTROL_SOCKET=%t/laodou-tv/control.sock
+Environment=LAODOU_ADMIN_SOCKET=%t/laodou-tv/admin.sock
+EnvironmentFile=-%h/.config/laodou-tv/env
+ExecStart=/usr/bin/node /opt/laodou-tv/apps/edge-daemon/dist/main.js
+UMask=0077
+Restart=always
+RestartSec=2
+TimeoutStopSec=10
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

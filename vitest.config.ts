@@ -10,6 +10,7 @@ export default defineConfig({
       '@laodou/contracts': path.join(rootDir, 'packages/contracts/src/index.ts'),
       '@laodou/domain': path.join(rootDir, 'packages/domain/src/index.ts'),
       '@laodou/edge-daemon': path.join(rootDir, 'apps/edge-daemon/src/index.ts'),
+      '@laodou/prepare-media': path.join(rootDir, 'tools/media/src/index.ts'),
       '@laodou/tv-kiosk': path.join(rootDir, 'apps/tv-kiosk/src/main/index.ts'),
     },
   },

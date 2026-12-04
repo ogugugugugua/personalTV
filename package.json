@@ -17,6 +17,7 @@
     "@laodou/contracts": "workspace:*",
     "@laodou/domain": "workspace:*",
     "@laodou/edge-daemon": "workspace:*",
+    "@laodou/prepare-media": "workspace:*",
     "@laodou/tv-kiosk": "workspace:*",
     "@types/node": "^22.15.0",
     "typescript": "^5.8.3",

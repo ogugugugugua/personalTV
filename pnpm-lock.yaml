@@ -17,6 +17,9 @@ importers:
       '@laodou/edge-daemon':
         specifier: workspace:*
         version: link:apps/edge-daemon
+      '@laodou/prepare-media':
+        specifier: workspace:*
+        version: link:tools/media
       '@laodou/tv-kiosk':
         specifier: workspace:*
         version: link:apps/tv-kiosk
@@ -85,6 +88,15 @@ importers:
       '@laodou/contracts':
         specifier: workspace:*
         version: link:../contracts
+
+  tools/media:
+    dependencies:
+      '@laodou/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      zod:
+        specifier: ^3.24.2
+        version: 3.25.76
 
 packages:
 

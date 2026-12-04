@@ -1,0 +1,4 @@
+[Unit]
+Description=Laodou Private TV Graphical Kiosk Session Target
+After=edge-daemon.service
+Wants=edge-daemon.service
