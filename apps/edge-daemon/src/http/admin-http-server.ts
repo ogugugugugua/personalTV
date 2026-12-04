@@ -1,14 +1,18 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
+import path from 'node:path';
 import {
   CampaignActionRequestSchema,
   CampaignStateSchema,
   ConfigDiffRequestSchema,
   ConfigPublishRequestSchema,
   ConfigRollbackRequestSchema,
+  DeliveryStatusSchema,
   InboxStatusSchema,
   NightIdSchema,
   type CampaignDraftInput,
+  type DeliveryManifestInput,
   type InboxSubmissionInput,
   type InboxUpdateInput,
 } from '@laodou/contracts';
@@ -26,6 +30,14 @@ import {
   Phase2ValidationError,
 } from '../db/phase2-repository.js';
 import type { EdgeRepository } from '../db/repository.js';
+import {
+  DeliveryCapacityError,
+  DeliveryConflictError,
+  DeliveryIngestor,
+  DeliveryNotFoundError,
+  DeliveryValidationError,
+} from '../import/delivery-ingestor.js';
+import { MediaVolumeError } from '../platform/volume-guard.js';
 import type { PlayoutService } from '../playout/playout-service.js';
 
 export const MAX_ADMIN_JSON_BYTES = 256 * 1024;
@@ -40,9 +52,11 @@ export interface AdminHttpServerOptions {
   host?: string;
   port: number;
   allowedHosts?: readonly string[];
+  staticDir?: string;
   auth: AdminHttpAuthConfig;
   repository: EdgeRepository;
   phase2Repository: Phase2Repository;
+  deliveryIngestor?: DeliveryIngestor;
   playoutService?: PlayoutService;
   nowMs?: () => number;
 }
@@ -132,6 +146,33 @@ function parsePositiveIntStrict(raw: string, fieldName: string): number {
     throw new HttpRequestError(400, 'VALIDATION_ERROR', `Invalid positive integer for ${fieldName}`);
   }
   return num;
+}
+
+function parseByteContentRange(
+  header: string | string[] | undefined,
+): { start: number; end: number; total: number } {
+  if (typeof header !== 'string') {
+    throw new HttpRequestError(
+      400,
+      'VALIDATION_ERROR',
+      'Expected Content-Range header: bytes <start>-<end>/<total>',
+    );
+  }
+  const match = /^bytes\s+(\d+)-(\d+)\/(\d+)$/i.exec(header.trim());
+  if (!match || !match[1] || !match[2] || !match[3]) {
+    throw new HttpRequestError(
+      400,
+      'VALIDATION_ERROR',
+      `Malformed Content-Range "${header}"; expected bytes <start>-<end>/<total>`,
+    );
+  }
+  const start = Number(match[1]);
+  const end = Number(match[2]);
+  const total = Number(match[3]);
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || !Number.isSafeInteger(total)) {
+    throw new HttpRequestError(400, 'VALIDATION_ERROR', 'Content-Range byte offsets must be safe integers');
+  }
+  return { start, end, total };
 }
 
 function parseClockOverride(
@@ -324,13 +365,36 @@ function sendJsonResponse(
   res.end(JSON.stringify(body));
 }
 
+const ADMIN_WEB_CSP =
+  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'";
+
+const ALLOWED_STATIC_EXTENSIONS = new Map<string, string>([
+  ['.html', 'text/html; charset=utf-8'],
+  ['.js', 'application/javascript; charset=utf-8'],
+  ['.map', 'application/json; charset=utf-8'],
+  ['.css', 'text/css; charset=utf-8'],
+  ['.webmanifest', 'application/manifest+json; charset=utf-8'],
+  ['.svg', 'image/svg+xml; charset=utf-8'],
+]);
+
+function resolveStaticContentType(relPath: string): string | null {
+  if (relPath.endsWith('.js.map')) {
+    return ALLOWED_STATIC_EXTENSIONS.get('.map') ?? null;
+  }
+  const ext = path.extname(relPath).toLowerCase();
+  if (ext === '.map') return null;
+  return ALLOWED_STATIC_EXTENSIONS.get(ext) ?? null;
+}
+
 export class AdminHttpServer {
   private readonly host: string;
   private readonly port: number;
   private readonly allowedHosts: Set<string>;
+  private readonly staticRoot: string | null;
   private readonly bearerDigests: Buffer[];
   private readonly repository: EdgeRepository;
   private readonly phase2Repository: Phase2Repository;
+  private readonly deliveryIngestor: DeliveryIngestor | undefined;
   private readonly playoutService: PlayoutService | undefined;
   private readonly nowMs: () => number;
 
@@ -362,6 +426,19 @@ export class AdminHttpServer {
       validTokens.push(token);
     }
 
+    let staticRoot: string | null = null;
+    if (options.staticDir !== undefined) {
+      const trimmedDir = options.staticDir.trim();
+      if (!trimmedDir || !fs.existsSync(trimmedDir)) {
+        throw new Error(`Admin static directory does not exist: ${options.staticDir}`);
+      }
+      const st = fs.lstatSync(trimmedDir);
+      if (st.isSymbolicLink() || !st.isDirectory()) {
+        throw new Error(`Admin static directory must be a real non-symlink directory: ${options.staticDir}`);
+      }
+      staticRoot = fs.realpathSync(trimmedDir);
+    }
+
     this.host = host;
     this.port = options.port;
     this.allowedHosts = new Set([
@@ -370,9 +447,11 @@ export class AdminHttpServer {
       '::1',
       ...(options.allowedHosts ?? []).map((h) => h.trim().toLowerCase()).filter(Boolean),
     ]);
+    this.staticRoot = staticRoot;
     this.bearerDigests = validTokens.map(sha256Digest);
     this.repository = options.repository;
     this.phase2Repository = options.phase2Repository;
+    this.deliveryIngestor = options.deliveryIngestor;
     this.playoutService = options.playoutService;
     this.nowMs = options.nowMs ?? (() => Date.now());
   }
@@ -471,18 +550,84 @@ export class AdminHttpServer {
     return hostname;
   }
 
+  private tryServeStaticAsset(
+    method: string,
+    rawReqUrl: string,
+    pathname: string,
+    res: http.ServerResponse,
+  ): boolean {
+    if (!this.staticRoot || pathname.startsWith('/api/')) {
+      return false;
+    }
+
+    const rawPathOnly = rawReqUrl.split('?', 1)[0] ?? '/';
+    if (
+      rawPathOnly.includes('..') ||
+      /%2e/i.test(rawPathOnly) ||
+      rawPathOnly.includes('\\') ||
+      rawPathOnly.includes('\u0000')
+    ) {
+      throw new HttpRequestError(404, 'NOT_FOUND', 'Static asset not found');
+    }
+
+    if (method !== 'GET' && method !== 'HEAD') {
+      throw new HttpRequestError(405, 'METHOD_NOT_ALLOWED', `Method ${method} not allowed`, {
+        Allow: 'GET, HEAD',
+      });
+    }
+
+    const relTarget = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+    const contentType = resolveStaticContentType(relTarget);
+    if (!contentType) {
+      throw new HttpRequestError(404, 'NOT_FOUND', 'Static asset not found');
+    }
+
+    const candidatePath = path.resolve(this.staticRoot, relTarget);
+    if (!candidatePath.startsWith(`${this.staticRoot}${path.sep}`)) {
+      throw new HttpRequestError(404, 'NOT_FOUND', 'Static asset not found');
+    }
+    if (!fs.existsSync(candidatePath)) {
+      throw new HttpRequestError(404, 'NOT_FOUND', 'Static asset not found');
+    }
+    const stat = fs.lstatSync(candidatePath);
+    if (stat.isSymbolicLink() || !stat.isFile()) {
+      throw new HttpRequestError(404, 'NOT_FOUND', 'Static asset not found');
+    }
+    const realFile = fs.realpathSync(candidatePath);
+    if (!realFile.startsWith(`${this.staticRoot}${path.sep}`)) {
+      throw new HttpRequestError(404, 'NOT_FOUND', 'Static asset not found');
+    }
+
+    const payload = fs.readFileSync(realFile);
+    res.writeHead(200, {
+      'Content-Type': contentType,
+      'Content-Length': String(payload.byteLength),
+      'Content-Security-Policy': ADMIN_WEB_CSP,
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'X-Frame-Options': 'DENY',
+    });
+    res.end(method === 'HEAD' ? undefined : payload);
+    return true;
+  }
+
   private async handleRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     try {
       const hostName = this.assertAllowedHost(req);
-      this.authenticate(req);
-
       const method = (req.method ?? 'GET').toUpperCase();
+      const rawReqUrl = req.url ?? '/';
       let url: URL;
       try {
-        url = new URL(req.url ?? '/', `http://${formatHostForUrl(hostName)}`);
+        url = new URL(rawReqUrl, `http://${formatHostForUrl(hostName)}`);
       } catch {
         throw new HttpRequestError(400, 'INVALID_URL', 'Malformed request URL');
       }
+
+      if (this.tryServeStaticAsset(method, rawReqUrl, url.pathname, res)) {
+        return;
+      }
+
+      this.authenticate(req);
 
       const result = await this.dispatchRoute(method, url, req);
       sendJsonResponse(res, result.statusCode, { ok: true, data: result.data });
@@ -496,17 +641,28 @@ export class AdminHttpServer {
         );
         return;
       }
-      if (err instanceof Phase2NotFoundError) {
+      if (err instanceof Phase2NotFoundError || err instanceof DeliveryNotFoundError) {
         sendJsonResponse(res, 404, {
           ok: false,
           error: { code: 'NOT_FOUND', message: err.message },
         });
         return;
       }
-      if (err instanceof Phase2ValidationError) {
+      if (err instanceof Phase2ValidationError || err instanceof DeliveryValidationError) {
         sendJsonResponse(res, 400, {
           ok: false,
           error: { code: 'VALIDATION_ERROR', message: err.message },
+        });
+        return;
+      }
+      if (err instanceof DeliveryConflictError) {
+        sendJsonResponse(res, 409, {
+          ok: false,
+          error: {
+            code: 'CONFLICT',
+            message: err.message,
+            ...(err.details !== undefined ? { details: err.details } : {}),
+          },
         });
         return;
       }
@@ -514,6 +670,20 @@ export class AdminHttpServer {
         sendJsonResponse(res, 409, {
           ok: false,
           error: { code: 'CONFLICT', message: err.message },
+        });
+        return;
+      }
+      if (err instanceof DeliveryCapacityError) {
+        sendJsonResponse(res, 507, {
+          ok: false,
+          error: { code: 'INSUFFICIENT_STORAGE', message: err.message },
+        });
+        return;
+      }
+      if (err instanceof MediaVolumeError) {
+        sendJsonResponse(res, 503, {
+          ok: false,
+          error: { code: 'MEDIA_VOLUME_UNAVAILABLE', message: err.message },
         });
         return;
       }
@@ -823,6 +993,129 @@ export class AdminHttpServer {
       return { statusCode: 200, data: { campaign } };
     }
 
+    const campaignPreflightMatch =
+      /^\/api\/admin\/campaigns\/([^/]+)\/revisions\/([^/]+)\/preflight$/.exec(pathname);
+    if (campaignPreflightMatch && campaignPreflightMatch[1] && campaignPreflightMatch[2]) {
+      if (method !== 'GET') {
+        throw new HttpRequestError(405, 'METHOD_NOT_ALLOWED', `Method ${method} not allowed`, {
+          Allow: 'GET',
+        });
+      }
+      const campaignId = decodePathSegment(campaignPreflightMatch[1]);
+      const revision = parsePositiveIntStrict(decodePathSegment(campaignPreflightMatch[2]), 'revision');
+      const preflight = this.phase2Repository.preflightCampaignRevision(campaignId, revision);
+      if (!preflight) {
+        throw new Phase2NotFoundError(`Campaign (${campaignId}, rev=${revision}) not found`);
+      }
+      return { statusCode: 200, data: preflight };
+    }
+
+    if (pathname === '/api/admin/deliveries') {
+      const ingestor = this.requireDeliveryIngestor();
+      if (method === 'GET') {
+        const statusParam = url.searchParams.get('status');
+        let statusFilter = undefined;
+        if (statusParam !== null) {
+          const parsedStatus = DeliveryStatusSchema.safeParse(statusParam);
+          if (!parsedStatus.success) {
+            throw new HttpRequestError(400, 'VALIDATION_ERROR', `Invalid delivery status "${statusParam}"`);
+          }
+          statusFilter = parsedStatus.data;
+        }
+        const deliveries = ingestor.listDeliveries(
+          statusFilter !== undefined ? { status: statusFilter } : undefined,
+        );
+        return { statusCode: 200, data: { deliveries } };
+      }
+      if (method === 'POST') {
+        const body = await readJsonBody(req);
+        const result = ingestor.initDelivery(body as DeliveryManifestInput);
+        return {
+          statusCode: result.deduplicated ? 200 : 201,
+          data: { deduplicated: result.deduplicated, delivery: result.delivery },
+        };
+      }
+      throw new HttpRequestError(405, 'METHOD_NOT_ALLOWED', `Method ${method} not allowed`, {
+        Allow: 'GET, POST',
+      });
+    }
+
+    const deliveryItemMatch = /^\/api\/admin\/deliveries\/([^/]+)$/.exec(pathname);
+    if (deliveryItemMatch && deliveryItemMatch[1]) {
+      const ingestor = this.requireDeliveryIngestor();
+      const deliveryId = decodePathSegment(deliveryItemMatch[1]);
+      if (method === 'GET') {
+        const delivery = ingestor.getDelivery(deliveryId);
+        if (!delivery) {
+          throw new DeliveryNotFoundError(`Delivery "${deliveryId}" not found`);
+        }
+        return { statusCode: 200, data: { delivery } };
+      }
+      if (method === 'DELETE') {
+        ingestor.deleteDelivery(deliveryId);
+        return { statusCode: 200, data: { deleted: true, deliveryId } };
+      }
+      throw new HttpRequestError(405, 'METHOD_NOT_ALLOWED', `Method ${method} not allowed`, {
+        Allow: 'GET, DELETE',
+      });
+    }
+
+    const deliveryChunksMatch = /^\/api\/admin\/deliveries\/([^/]+)\/chunks$/.exec(pathname);
+    if (deliveryChunksMatch && deliveryChunksMatch[1]) {
+      const ingestor = this.requireDeliveryIngestor();
+      if (method !== 'PUT') {
+        throw new HttpRequestError(405, 'METHOD_NOT_ALLOWED', `Method ${method} not allowed`, {
+          Allow: 'PUT',
+        });
+      }
+      const contentTypeRaw = req.headers['content-type'];
+      const mime =
+        typeof contentTypeRaw === 'string'
+          ? contentTypeRaw.split(';', 1)[0]?.trim().toLowerCase()
+          : '';
+      if (mime !== 'application/octet-stream') {
+        throw new HttpRequestError(
+          415,
+          'UNSUPPORTED_MEDIA_TYPE',
+          'Chunk uploads require Content-Type: application/octet-stream',
+        );
+      }
+      const deliveryId = decodePathSegment(deliveryChunksMatch[1]);
+      const range = parseByteContentRange(req.headers['content-range']);
+      const delivery = await ingestor.writeChunk({
+        deliveryId,
+        start: range.start,
+        end: range.end,
+        total: range.total,
+        stream: req,
+      });
+      return { statusCode: 200, data: { delivery } };
+    }
+
+    const deliveryCommitMatch = /^\/api\/admin\/deliveries\/([^/]+)\/commit$/.exec(pathname);
+    if (deliveryCommitMatch && deliveryCommitMatch[1]) {
+      const ingestor = this.requireDeliveryIngestor();
+      if (method !== 'POST') {
+        throw new HttpRequestError(405, 'METHOD_NOT_ALLOWED', `Method ${method} not allowed`, {
+          Allow: 'POST',
+        });
+      }
+      const deliveryId = decodePathSegment(deliveryCommitMatch[1]);
+      const result = await ingestor.commitDelivery(deliveryId);
+      return { statusCode: 200, data: result };
+    }
+
     throw new HttpRequestError(404, 'NOT_FOUND', `Unknown admin route ${pathname}`);
+  }
+
+  private requireDeliveryIngestor(): DeliveryIngestor {
+    if (!this.deliveryIngestor) {
+      throw new HttpRequestError(
+        503,
+        'SERVICE_UNAVAILABLE',
+        'External delivery ingestor is not configured',
+      );
+    }
+    return this.deliveryIngestor;
   }
 }

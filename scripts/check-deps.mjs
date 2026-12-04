@@ -21,6 +21,7 @@ const ZONE_EXTERNAL_ALLOWLIST = {
   'packages/contracts': new Set(['zod']),
   'packages/domain': new Set(['zod']),
   'tv-kiosk/renderer': new Set(['zod', 'react', 'react-dom', 'scheduler']),
+  'apps/admin-web': new Set(['zod']),
 };
 
 const SOURCE_EXTENSIONS = new Set(['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs']);
@@ -465,6 +466,17 @@ verifyZoneGraph(
   rendererEntries,
   new Set(['tv-kiosk/renderer', 'packages/contracts', 'packages/domain']),
   path.join(rootDir, 'apps/tv-kiosk/tsconfig.renderer.json'),
+);
+
+const adminWebEntries = walkFiles(
+  path.join(rootDir, 'apps/admin-web/src'),
+  (f) => isSourceFile(f) && !isTestFile(f),
+);
+verifyZoneGraph(
+  'apps/admin-web',
+  adminWebEntries,
+  new Set(['apps/admin-web', 'packages/contracts', 'packages/domain']),
+  path.join(rootDir, 'apps/admin-web/tsconfig.json'),
 );
 
 if (errors.length > 0) {

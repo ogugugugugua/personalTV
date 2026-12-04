@@ -90,12 +90,12 @@ function parseFrameRate(raw: string | undefined): number {
  */
 export async function probeMediaFile(
   filePath: string,
-  options: {
-    expectedDurationMs: number;
+  options?: {
+    expectedDurationMs?: number;
     ffprobeBin?: string;
   },
 ): Promise<ProbedMediaInfo> {
-  const ffprobeBin = options.ffprobeBin ?? 'ffprobe';
+  const ffprobeBin = options?.ffprobeBin ?? 'ffprobe';
 
   let stdout: string;
   try {
@@ -172,7 +172,11 @@ export async function probeMediaFile(
       `Unsupported bits_per_raw_sample "${video.bits_per_raw_sample}", expected 8-bit SDR`,
     );
   }
-  if (video.field_order !== undefined && video.field_order !== 'progressive') {
+  if (
+    video.field_order !== undefined &&
+    video.field_order !== 'progressive' &&
+    video.field_order !== 'unknown'
+  ) {
     throw new MediaProbeError(
       `Interlaced or non-progressive video disallowed (field_order="${video.field_order}")`,
     );
@@ -239,11 +243,13 @@ export async function probeMediaFile(
     throw new MediaProbeError(`Invalid container duration "${parsed.format?.duration ?? 'missing'}"`);
   }
   const durationMs = Math.round(durationSec * 1000);
-  const toleranceMs = Math.max(2_000, Math.round(options.expectedDurationMs * 0.02));
-  if (Math.abs(durationMs - options.expectedDurationMs) > toleranceMs) {
-    throw new MediaProbeError(
-      `Probed duration ${durationMs}ms deviates beyond ${toleranceMs}ms from manifest ${options.expectedDurationMs}ms`,
-    );
+  if (options?.expectedDurationMs !== undefined) {
+    const toleranceMs = Math.max(2_000, Math.round(options.expectedDurationMs * 0.02));
+    if (Math.abs(durationMs - options.expectedDurationMs) > toleranceMs) {
+      throw new MediaProbeError(
+        `Probed duration ${durationMs}ms deviates beyond ${toleranceMs}ms from manifest ${options.expectedDurationMs}ms`,
+      );
+    }
   }
 
   return {

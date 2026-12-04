@@ -8,6 +8,9 @@ importers:
 
   .:
     devDependencies:
+      '@laodou/admin-web':
+        specifier: workspace:*
+        version: link:apps/admin-web
       '@laodou/contracts':
         specifier: workspace:*
         version: link:packages/contracts
@@ -32,6 +35,22 @@ importers:
       vitest:
         specifier: ^3.1.4
         version: 3.2.7(@types/node@22.20.7)
+
+  apps/admin-web:
+    dependencies:
+      '@laodou/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@laodou/domain':
+        specifier: workspace:*
+        version: link:../../packages/domain
+      zod:
+        specifier: ^3.24.2
+        version: 3.25.76
+    devDependencies:
+      esbuild:
+        specifier: ^0.28.2
+        version: 0.28.2
 
   apps/edge-daemon:
     dependencies:

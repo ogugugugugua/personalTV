@@ -33,6 +33,7 @@ auth.json
 *.db-shm
 
 # Large media & audio artifacts
+raw/
 *.mp4
 *.mkv
 *.mov

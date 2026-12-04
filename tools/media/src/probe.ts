@@ -338,7 +338,11 @@ export async function probeSourceMedia(
     }
   }
 
-  if (video.field_order !== undefined && video.field_order !== 'progressive') {
+  if (
+    video.field_order !== undefined &&
+    video.field_order !== 'progressive' &&
+    video.field_order !== 'unknown'
+  ) {
     throw new SourceMediaValidationError(
       `Interlaced or non-progressive source disallowed (field_order="${video.field_order}")`,
     );

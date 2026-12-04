@@ -1,7 +1,7 @@
 # 「老豆私人内参台」工程实现规格书（Tech Implementation Spec）
 
 > **文档状态**：正式工程实现基线（**v1.0** —— 经 Gemini + ChatGPT 两轮底层对抗评审定稿）  
-> **当前实现状态（Phase 1 闭环 + Phase 2 切片 2.1–2.2 本地已实现）**：Phase 1 全 4 切片及 Phase 2 切片 2.1（Migration 002 与专题排期持久化）/ 2.2（回环 HTTP API 统一 Bearer 认证）已落盘并通过 Mac 本地 `pnpm check`（10 测试文件 / 42 用例全绿）；N100 实体硬件装机、Linux x64 运行验收与 `Tailscale Serve` 可信代理身份联调待现场/后续执行；`apps/admin-web`、PipeWire HDMI 路由、`evdev` 5 秒 Back 逃生键、双槽 `last-good` 外部看门狗与粤语 PTT 属于 Phase 2.3–4 后续开发。  
+> **当前实现状态（Phase 1 闭环 + Phase 2 切片 2.1–2.4 本地已实现）**：Phase 1 全 4 切片及 Phase 2 切片 2.1（Migration 002 与专题排期持久化）/ 2.2（回环 HTTP API 统一 Bearer 认证）/ 2.3（外源 MP4 断点投递、`ffprobe` + 响度复核入库与专题发布预检）/ 2.4（`apps/admin-web` 3-Tab 响应式 PWA 与同源静态托管）已落盘并通过 Mac 本地 `pnpm check`（12 测试文件 / 49 用例全绿，含 1 条 `raw/xinwen-lianbo/` 本地样片条件回归；另通过 `pnpm verify:real-media` 全量 5 条真实样片端到端实测）；N100 实体硬件装机、Linux x64 运行验收、切片 2.5 大屏专题卡与 `Tailscale Serve` 可信代理身份联调待后续执行；PipeWire HDMI 路由、`evdev` 5 秒 Back 逃生键、双槽 `last-good` 外部看门狗与粤语 PTT 属于 Phase 3–4 后续开发。  
 > **配套文档**：总览与命令见 [README.md](../README.md)；产品逻辑与阶段路线见 [architecture-and-mvp.md](./architecture-and-mvp.md)；显示光学与老花眼人因红线见 [display-spec.md](./display-spec.md)；后台与迷你专题周规范见 [02-admin-console-spec.md](./02-admin-console-spec.md)。  
 > **目标受众**：单人开发者与所有参与编码的 AI Agent。本文档锁死进程拓扑、IPC 协议、Phase 1 五表 DDL、媒体交付格式、按键/音频硬件处理及自动化防写崩契约，**写代码时以此文档为直接技术合同**。
 
@@ -14,7 +14,7 @@
 
 | systemd 用户单元 | 启动触发方式 | 权威职责边界 |
 | :--- | :--- | :--- |
-| **`edge-daemon.service`** | 挂到用户 `default.target`（`linger` 保障登录前即拉起，不等待 Xorg/PipeWire/外网） | **Phase 1 已实现**：独立 **Node 22** 运行时、独占 `better-sqlite3`（Electron 升级无须重编原生模块）、Unix Socket 控制面（`control.sock`）与运维管理面（`admin.sock` + `edge-admin` CLI）、批次原子导入、卷挂点与标识卫士、排期与手选所有权。<br>**Phase 2.1–2.2 已实现**：Migration 002（`schema_meta` / `inbox` / `config_revisions` / `campaign_revisions` / `campaign_episodes`）、`Phase2Repository` 与绑定本地回环端口的后台 HTTP JSON API（现阶段统一强制 `Authorization: Bearer <token>`，不信任无代理校验的身份头）。<br>**Phase 2.3–4 规划**：5 秒 Back 逃生键（异步 `systemctl --user --no-block restart tv-kiosk.service`）、图形会话可用时的 PipeWire HDMI 路由、`Tailscale Serve` 可信代理身份联调与 `apps/admin-web` 静态托管（见 [02-admin-console-spec.md](./02-admin-console-spec.md)）。 |
+| **`edge-daemon.service`** | 挂到用户 `default.target`（`linger` 保障登录前即拉起，不等待 Xorg/PipeWire/外网） | **Phase 1 已实现**：独立 **Node 22** 运行时、独占 `better-sqlite3`（Electron 升级无须重编原生模块）、Unix Socket 控制面（`control.sock`）与运维管理面（`admin.sock` + `edge-admin` CLI）、批次原子导入、卷挂点与标识卫士、排期与手选所有权。<br>**Phase 2.1–2.3 已实现**：Migration 002（`schema_meta` / `inbox` / `config_revisions` / `campaign_revisions` / `campaign_episodes`）、`Phase2Repository`、绑定本地回环端口的后台 HTTP JSON API（现阶段统一强制 `Authorization: Bearer <token>`）以及外源 MP4 断点续传分块收件 + `85%` 容量保护 + `ffprobe`/`loudnorm` 入库与专题预检。<br>**Phase 2.4–4 规划**：5 秒 Back 逃生键（异步 `systemctl --user --no-block restart tv-kiosk.service`）、图形会话可用时的 PipeWire HDMI 路由、`Tailscale Serve` 可信代理身份联调与 `apps/admin-web` 静态托管（见 [02-admin-console-spec.md](./02-admin-console-spec.md)）。 |
 | **`tv-kiosk.service`** | `~/.xsession`（`kiosk-xsession.sh`）与 Openbox 会话脚本（`openbox-autostart.sh`）校验 X11、`1920x1080@60`、`-dpms` 后通过内核 `flock` 令牌锁串行导入 `DISPLAY`/`XAUTHORITY` 并执行 `systemctl --user restart --no-block tv-session.target`（`PartOf=tv-session.target`） | **Phase 1 已实现**：极薄 **Electron** 壳；1080p 暖暗色 4 动作大屏 UI；单 `<video>` 播放器（`PlayerAdapter` + RVFC 防黑闪揭幕）；`app://kiosk/media/<sha256>` 只读 Range 流式媒体读取；前端纯 TS 模态焦点状态机与 `1.5s` `OK` 屏障。 |
 
 ### 1.2 两条独立故障恢复线与安全隔离红线
@@ -243,7 +243,7 @@ apps/
 ├── tv-kiosk/                      # [Phase 1 已实现] Electron 沙箱壳，不导入 Node/Debian 代码到 renderer
 │   ├── scripts/build.mjs
 │   └── src/{main,preload,renderer}/
-└── admin-web/                     # [Phase 2 规划，尚未创建] 3-Tab 后台静态产物
+└── admin-web/                     # [Phase 2.4 已实现] 3-Tab 后台响应式 PWA 静态产物
 
 packages/
 ├── contracts/                     # [Phase 1 已实现] RPC、snapshot、manifest 运行时 schema 与 TS 类型
@@ -262,7 +262,7 @@ deploy/debian/                     # [Phase 1 已实现] Debian 13 部署说明�
 ```
 *依赖规则*：仅允许 `apps/*`、`tools/*` 依赖 `packages/*`，`domain` 可依赖 `contracts`；内部依赖用 `workspace:*`；`preload` 单独打包为 `preload.cjs`；Mac 本机 Node 构建原生模块供开发测试，Debian 交付物在 Linux x64 构建，严禁直接拷 Mac 的 `node_modules` 上机。
 
-### 7.2 自动化防写崩契约与当前验证结果（`pnpm check` 全绿：10 文件 / 42 用例）
+### 7.2 自动化防写崩契约与当前验证结果（`pnpm check` 全绿：12 文件 / 49 用例，含 1 条本地 `raw/` 条件回归）
 
 | 契约 / 回归文件 | 测试载体 | 必须断言的硬结果与当前状态 |
 | :--- | :--- | :--- |
@@ -276,3 +276,5 @@ deploy/debian/                     # [Phase 1 已实现] Debian 13 部署说明�
 | **Phase 1 日常边界场景** ([everyday](../tests/contracts/phase1-everyday-scenarios.test.ts)) | `edge-daemon` + `domain` + 双 CLI 子进程 | **[4/4 通过]** 空库冷启动与首批导入自动起播、`checkpoint` 越界钳位/暂停语义/`resume` vs `fromStart`/片尾环绕清进度、`prepare-media --plan` 多片 CLI 批次及 `edge-admin` 全链路与越界备份拒收。 |
 | **Phase 2.1：Schema v2 与专题排期** ([phase2-foundation](../tests/contracts/phase2-foundation-schema-and-campaigns.test.ts)) | `openDatabase` v2 + `Phase2Repository` + `domain` | **[5/5 通过]** Migration 002 约束与删片 `ON DELETE SET NULL`、收件箱幂等/冲突、配置 Diff 与追加写回滚、专题乐观锁/主打窗防撞期/Scheme A 零统计、`19:30` 与跨午夜营业夜计算。 |
 | **Phase 2.2：回环后台 API 与 Bearer 认证** ([phase2-http](../tests/contracts/phase2-admin-http-api-and-auth.test.ts)) | `127.0.0.1` HTTP + `startEdgeDaemon` | **[3/3 通过]** 仅允许回环绑定且强制有效 Bearer（无 Bearer、伪造 `Tailscale-User-Login` 或非法 `Host` 均拒绝）、全接口 CRUD 与 `400/401/403/405/409/413/415` 防御（`Tailscale Serve` 身份透传留作可信代理单独联调项）。 |
+| **Phase 2.3：外源断点投递与专题预检** ([phase2-delivery](../tests/contracts/phase2-delivery-and-preflight.test.ts)) | 真 FFmpeg + `127.0.0.1` HTTP + `DeliveryIngestor` | **[5/5 通过]** 外源 MP4 分块断点续传（含错位 409 `expectedOffset`）、SHA-256/`ffprobe`/响度（`-16 LUFS`/`<= -1.5 dBTP`）核验、85% 容量红线 507 拒收、原子入库并回链收件箱、专题发布前预检，以及 `raw/xinwen-lianbo/` 5 秒真实样片回归（无目录时自动跳过该条）。 |
+| **Phase 2.4：3-Tab 后台 PWA 与同源托管** ([phase2-web](../tests/contracts/phase2-admin-web-pwa.test.ts)) | `127.0.0.1` 静态托管 + `AdminApiClient` | **[2/2 通过]** 同源托管 `apps/admin-web/dist`（严格 CSP / 防路径穿越 / API 保持 401 Bearer 边界）、三态插件矩阵与 `AdminApiClient` 全量 3-Tab 链路实测。 |

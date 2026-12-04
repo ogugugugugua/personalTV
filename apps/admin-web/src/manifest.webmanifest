@@ -1,0 +1,15 @@
+{
+  "name": "老豆私人内参台 · 客厅编审工作台",
+  "short_name": "内参后台",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#141820",
+  "theme_color": "#141820",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

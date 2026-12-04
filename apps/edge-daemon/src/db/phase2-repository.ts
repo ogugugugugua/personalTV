@@ -8,6 +8,9 @@ import {
   type AdminConfig,
   type CampaignDraftInput,
   type CampaignEpisodeRecord,
+  type CampaignPreflightEpisodeResult,
+  type CampaignPreflightResult,
+  type CampaignPreflightWindowConflict,
   type CampaignRevisionRecord,
   type CampaignState,
   type ConfigDiffEntry,
@@ -931,6 +934,122 @@ export class Phase2Repository {
           },
       activeCampaign,
       publishedCampaigns,
+    };
+  }
+
+  /** Inspect campaign readiness without mutating state: episodes, hashes, licenses, and window conflicts. */
+  preflightCampaignRevision(campaignId: string, revision: number): CampaignPreflightResult | null {
+    const campaign = this.loadCampaignRevisionRow(campaignId, revision);
+    if (!campaign) return null;
+
+    const issues: string[] = [];
+    if (campaign.state !== 'draft') {
+      issues.push(`Only draft revisions can be published (current state: ${campaign.state})`);
+    }
+    if (campaign.episodes.length < 3 || campaign.episodes.length > 5) {
+      issues.push(`Campaign must contain 3 to 5 episodes, got ${campaign.episodes.length}`);
+    }
+
+    const itemStmt = this.db.prepare(
+      `SELECT i.item_id, i.asset_sha256, i.ready_state, s.license_state
+       FROM items i
+       JOIN sources s ON s.source_key = i.source_key
+       WHERE i.item_id = ?`,
+    );
+
+    const episodeResults: CampaignPreflightEpisodeResult[] = campaign.episodes.map((ep, idx) => {
+      const epIssues: string[] = [];
+      if (ep.episodeNo !== idx + 1) {
+        epIssues.push(`Expected continuous episode number ${idx + 1}, got ${ep.episodeNo}`);
+      }
+      if (ep.itemId === null) {
+        epIssues.push(`Episode ${ep.episodeNo} has no linked item (deleted or unassigned)`);
+      } else {
+        const row = itemStmt.get(ep.itemId) as
+          | { item_id: string; asset_sha256: string; ready_state: string; license_state: LicenseState }
+          | undefined;
+        if (!row) {
+          epIssues.push(`Referenced item "${ep.itemId}" does not exist`);
+        } else {
+          if (row.ready_state !== 'ready') {
+            epIssues.push(`Item "${ep.itemId}" ready_state is "${row.ready_state}", expected "ready"`);
+          }
+          if (row.license_state !== 'offline_authorized') {
+            epIssues.push(
+              `Item "${ep.itemId}" license_state is "${row.license_state}", expected "offline_authorized"`,
+            );
+          }
+          if (row.asset_sha256 !== ep.expectedContentHash) {
+            epIssues.push(
+              `Item "${ep.itemId}" SHA-256 mismatch (expected ${ep.expectedContentHash}, actual ${row.asset_sha256})`,
+            );
+          }
+        }
+      }
+      issues.push(...epIssues);
+      return {
+        episodeNo: ep.episodeNo,
+        itemId: ep.itemId,
+        expectedContentHash: ep.expectedContentHash,
+        ready: epIssues.length === 0,
+        issues: epIssues,
+      };
+    });
+
+    const windowConflicts: CampaignPreflightWindowConflict[] = [];
+    if (campaign.episodes.length > 0) {
+      const thisStart = parseNightIdToEpochDay(campaign.firstNightId);
+      const thisEnd = parseNightIdToEpochDay(
+        computeCampaignPrimaryEndNightId(campaign.firstNightId, campaign.episodes.length),
+      );
+      const otherPublished = this.db
+        .prepare(
+          `SELECT r.campaign_id, r.revision, r.title, r.first_night_id, COUNT(e.episode_no) AS ep_count
+           FROM campaign_revisions r
+           JOIN campaign_episodes e ON e.campaign_id = r.campaign_id AND e.revision = r.revision
+           WHERE r.state = 'published' AND r.campaign_id != ?
+           GROUP BY r.campaign_id, r.revision`,
+        )
+        .all(campaignId) as Array<{
+        campaign_id: string;
+        revision: number;
+        title: string;
+        first_night_id: string;
+        ep_count: number;
+      }>;
+
+      for (const other of otherPublished) {
+        const otherPrimaryEnd = computeCampaignPrimaryEndNightId(
+          other.first_night_id,
+          other.ep_count,
+        );
+        const otherStart = parseNightIdToEpochDay(other.first_night_id);
+        const otherEnd = parseNightIdToEpochDay(otherPrimaryEnd);
+        const disjoint = otherEnd < thisStart || otherStart > thisEnd;
+        if (!disjoint) {
+          windowConflicts.push({
+            campaignId: other.campaign_id,
+            revision: other.revision,
+            title: other.title,
+            firstNightId: other.first_night_id,
+            primaryEndNightId: otherPrimaryEnd,
+          });
+          issues.push(
+            `Primary shelf window overlaps published campaign "${other.campaign_id}" (${other.first_night_id}..${otherPrimaryEnd})`,
+          );
+        }
+      }
+    }
+
+    return {
+      campaignId: campaign.campaignId,
+      revision: campaign.revision,
+      state: campaign.state,
+      editVersion: campaign.editVersion,
+      readyToPublish: issues.length === 0,
+      issues,
+      episodes: episodeResults,
+      windowConflicts,
     };
   }
 }

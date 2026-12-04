@@ -1,7 +1,7 @@
 # 「老豆私人内参台」后台管理系统、迷你专题周与外源投递设计规范
 
 > **文档状态**：正式配套规格基线（**v1.0，严格对齐 v3.0 五大底层公理**）  
-> **当前实现状态**：**Phase 2 切片 2.1（Migration 002 与专题/配置/收件箱持久化）与切片 2.2（回环 HTTP API 统一 Bearer 认证）已落盘本地并通过 Mac 回环验证（10 文件 / 42 用例）**；`apps/admin-web`（3-Tab PWA）、切片 2.3–2.5 及 **`Tailscale Serve` 可信代理身份联调**仍待后续开发与联调。Phase 1 已落地本机 `admin.sock` + `edge-admin` CLI（`authorize-source` / `import` / `backup`）及契约 5 的 SQLite `last-good` 兼容验证门禁，详见 [README.md](../README.md)。  
+> **当前实现状态**：**Phase 2 切片 2.1–2.4（Migration 002 与专题/配置/收件箱持久化、回环 HTTP API 统一 Bearer 认证、外源 MP4 断点投递 + FFmpeg/响度复核 + 专题发布预检、`apps/admin-web` 3-Tab 响应式 PWA 与同源静态托管）已落盘本地并通过 Mac 回环验证（`pnpm check` 12 文件 / 49 用例，另附 `pnpm verify:real-media` 全量 5 条真实广电样片实测）**；切片 2.5（大屏片架「今晚专题」直入卡）及 **`Tailscale Serve` 可信代理身份联调**仍待后续开发与联调。Phase 1 已落地本机 `admin.sock` + `edge-admin` CLI（`authorize-source` / `import` / `backup`）及契约 5 的 SQLite `last-good` 兼容验证门禁，详见 [README.md](../README.md)。  
 > **上游权威基线**：本规范与 [architecture-and-mvp.md](./architecture-and-mvp.md)（v3.0）、[display-spec.md](./display-spec.md) 及 [tech-implementation-spec.md](./tech-implementation-spec.md)（工程实现规格 v1.0）共同构成项目开发唯一权威依据（Single Source of Truth）。  
 > **适用范围**：定义异地单人管理员（白天 iPhone 碎片化轻操 + 晚上电脑深度编排）使用的编审工作台、**迷你专题周（Mini-Series）**全生命周期、**电脑经 Tailscale 外源 MP4 + manifest 投递通道**，以及不破坏 `last-good` 回滚的最小增量数据库与运维防呆合同。
 

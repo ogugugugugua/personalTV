@@ -283,3 +283,81 @@ export const CampaignActionRequestSchema = z
   .strict();
 
 export type CampaignActionRequest = z.infer<typeof CampaignActionRequestSchema>;
+
+export const DeliveryIdSchema = z
+  .string()
+  .regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/, 'Expected delivery_id matching ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$');
+
+export const EmotionalIntensitySchema = z.enum(['calm', 'moderate', 'high']);
+export type EmotionalIntensity = z.infer<typeof EmotionalIntensitySchema>;
+
+export const DeliveryStatusSchema = z.enum(['receiving', 'verifying', 'committed', 'failed']);
+export type DeliveryStatus = z.infer<typeof DeliveryStatusSchema>;
+
+export const DeliveryManifestInputSchema = z
+  .object({
+    delivery_id: DeliveryIdSchema,
+    source_key: NonEmptyIdSchema,
+    source_url: z
+      .string()
+      .min(1)
+      .max(2048)
+      .refine((v) => !/[\u0000-\u001f\u007f]/.test(v)),
+    canonical_work_id: NonEmptyIdSchema,
+    license_state: z.literal('offline_authorized'),
+    permission_note: safeText(500),
+    file_size_bytes: PositiveIntSchema.max(8 * 1024 * 1024 * 1024),
+    sha256: Sha256Schema,
+    title: safeText(160),
+    series: safeText(120).nullable().optional(),
+    series_order: PositiveIntSchema.nullable().optional(),
+    primary_subtopic: safeText(120).optional(),
+    emotional_intensity: EmotionalIntensitySchema.optional(),
+    target_campaign_draft_id: NonEmptyIdSchema.nullable().optional(),
+    inbox_submission_id: NonEmptyIdSchema.nullable().optional(),
+  })
+  .strict();
+
+export type DeliveryManifestInput = z.infer<typeof DeliveryManifestInputSchema>;
+
+export interface DeliveryRecord {
+  deliveryId: string;
+  manifest: DeliveryManifestInput;
+  status: DeliveryStatus;
+  receivedBytes: number;
+  itemId: string | null;
+  durationMs: number | null;
+  integratedLufs: number | null;
+  truePeakDbtp: number | null;
+  lraLu: number | null;
+  errorMessage: string | null;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface CampaignPreflightEpisodeResult {
+  episodeNo: number;
+  itemId: string | null;
+  expectedContentHash: string;
+  ready: boolean;
+  issues: string[];
+}
+
+export interface CampaignPreflightWindowConflict {
+  campaignId: string;
+  revision: number;
+  title: string;
+  firstNightId: string;
+  primaryEndNightId: string;
+}
+
+export interface CampaignPreflightResult {
+  campaignId: string;
+  revision: number;
+  state: CampaignState;
+  editVersion: number;
+  readyToPublish: boolean;
+  issues: string[];
+  episodes: CampaignPreflightEpisodeResult[];
+  windowConflicts: CampaignPreflightWindowConflict[];
+}

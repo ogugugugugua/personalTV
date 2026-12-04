@@ -11,9 +11,11 @@
     "build": "pnpm -r --if-present build",
     "typecheck": "pnpm -r --if-present typecheck && tsc --noEmit -p tsconfig.tests.json",
     "test": "vitest run",
-    "check": "pnpm build && pnpm check:deps && pnpm typecheck && pnpm test"
+    "check": "pnpm build && pnpm check:deps && pnpm typecheck && pnpm test",
+    "verify:real-media": "node scripts/verify-real-media.mjs"
   },
   "devDependencies": {
+    "@laodou/admin-web": "workspace:*",
     "@laodou/contracts": "workspace:*",
     "@laodou/domain": "workspace:*",
     "@laodou/edge-daemon": "workspace:*",

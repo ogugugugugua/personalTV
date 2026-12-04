@@ -9,6 +9,10 @@ import {
 } from './http/admin-http-server.js';
 import { BatchImporter } from './import/batch-importer.js';
 import {
+  DeliveryIngestor,
+  type VolumeUsageInfo,
+} from './import/delivery-ingestor.js';
+import {
   verifyMediaVolume,
   type VerifyMediaVolumeOptions,
 } from './platform/volume-guard.js';
@@ -23,6 +27,7 @@ export interface EdgeDaemonAdminHttpConfig {
   host?: string;
   port: number;
   allowedHosts?: readonly string[];
+  staticDir?: string;
   auth: AdminHttpAuthConfig;
 }
 
@@ -37,6 +42,9 @@ export interface EdgeDaemonConfig {
   daemonEpoch?: string;
   volumeOptions?: VerifyMediaVolumeOptions;
   ffprobeBin?: string;
+  ffmpegBin?: string;
+  maxVolumeUsedRatio?: number;
+  getVolumeUsage?: (mediaRoot: string) => VolumeUsageInfo;
   nowMs?: () => number;
   generateId?: () => string;
   onAfterSelectCommit?: KioskRpcServerOptions['onAfterSelectCommit'];
@@ -48,6 +56,7 @@ export interface EdgeDaemonRuntime {
   phase2Repository: Phase2Repository;
   playoutService: PlayoutService;
   batchImporter: BatchImporter;
+  deliveryIngestor: DeliveryIngestor;
   kioskServer: KioskRpcServer;
   adminServer: AdminRpcServer;
   adminHttpServer: AdminHttpServer | null;
@@ -94,6 +103,23 @@ export async function startEdgeDaemon(config: EdgeDaemonConfig): Promise<EdgeDae
       },
     });
 
+    const deliveryIngestor = new DeliveryIngestor({
+      mediaRoot: config.mediaRoot,
+      repository,
+      phase2Repository,
+      volumeOptions: effectiveVolumeOptions,
+      ...(config.ffprobeBin !== undefined ? { ffprobeBin: config.ffprobeBin } : {}),
+      ...(config.ffmpegBin !== undefined ? { ffmpegBin: config.ffmpegBin } : {}),
+      ...(config.maxVolumeUsedRatio !== undefined
+        ? { maxVolumeUsedRatio: config.maxVolumeUsedRatio }
+        : {}),
+      ...(config.getVolumeUsage !== undefined ? { getVolumeUsage: config.getVolumeUsage } : {}),
+      ...(config.nowMs !== undefined ? { nowMs: config.nowMs } : {}),
+      onCommitted: () => {
+        playoutService.notifyCatalogUpdated();
+      },
+    });
+
     const kioskServer = new KioskRpcServer({
       socketPath: config.controlSocketPath,
       playoutService,
@@ -124,9 +150,13 @@ export async function startEdgeDaemon(config: EdgeDaemonConfig): Promise<EdgeDae
           ...(config.adminHttp.allowedHosts !== undefined
             ? { allowedHosts: config.adminHttp.allowedHosts }
             : {}),
+          ...(config.adminHttp.staticDir !== undefined
+            ? { staticDir: config.adminHttp.staticDir }
+            : {}),
           auth: config.adminHttp.auth,
           repository,
           phase2Repository,
+          deliveryIngestor,
           playoutService,
           ...(config.nowMs !== undefined ? { nowMs: config.nowMs } : {}),
         })
@@ -166,6 +196,7 @@ export async function startEdgeDaemon(config: EdgeDaemonConfig): Promise<EdgeDae
       phase2Repository,
       playoutService,
       batchImporter,
+      deliveryIngestor,
       kioskServer,
       adminServer,
       adminHttpServer,
@@ -206,10 +237,12 @@ export function resolveDefaultEdgeDaemonConfig(): EdgeDaemonConfig {
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
+    const staticDir = process.env.LAODOU_ADMIN_WEB_DIR?.trim();
     adminHttp = {
       host: process.env.LAODOU_ADMIN_HTTP_HOST?.trim() || '127.0.0.1',
       port: parsedPort,
       ...(allowedHosts.length > 0 ? { allowedHosts } : {}),
+      ...(staticDir ? { staticDir } : {}),
       auth: {
         bearerTokens,
       },

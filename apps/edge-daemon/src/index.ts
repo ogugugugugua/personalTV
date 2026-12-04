@@ -6,6 +6,8 @@ export * from './playout/playout-service.js';
 export * from './rpc/unix-rpc-server.js';
 export * from './platform/volume-guard.js';
 export * from './platform/ffprobe.js';
+export * from './platform/loudness.js';
 export * from './import/batch-importer.js';
+export * from './import/delivery-ingestor.js';
 export * from './main.js';
 export * from './cli/edge-admin.js';
