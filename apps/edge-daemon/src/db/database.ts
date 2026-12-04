@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 
-export const BINARY_SCHEMA_VERSION = 1 as const;
+export const BINARY_SCHEMA_VERSION = 2 as const;
 
 export function openRawDatabase(
   dbPath: string,

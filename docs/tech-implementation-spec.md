@@ -1,7 +1,7 @@
 # 「老豆私人内参台」工程实现规格书（Tech Implementation Spec）
 
 > **文档状态**：正式工程实现基线（**v1.0** —— 经 Gemini + ChatGPT 两轮底层对抗评审定稿）  
-> **当前实现状态（Phase 1 软件已闭环）**：Phase 1 全 4 切片代码与契约测试已落盘并通过 Mac 本地 `pnpm check`（8 测试文件 / 34 用例全绿）；N100 实体硬件装机与 Linux x64 运行验收待现场执行；`apps/admin-web`、PipeWire HDMI 路由、`evdev` 5 秒 Back 逃生键、双槽 `last-good` 外部看门狗与粤语 PTT 属于 Phase 2–4 后续开发。  
+> **当前实现状态（Phase 1 闭环 + Phase 2 切片 2.1–2.2 本地已实现）**：Phase 1 全 4 切片及 Phase 2 切片 2.1（Migration 002 与专题排期持久化）/ 2.2（回环 HTTP API 统一 Bearer 认证）已落盘并通过 Mac 本地 `pnpm check`（10 测试文件 / 42 用例全绿）；N100 实体硬件装机、Linux x64 运行验收与 `Tailscale Serve` 可信代理身份联调待现场/后续执行；`apps/admin-web`、PipeWire HDMI 路由、`evdev` 5 秒 Back 逃生键、双槽 `last-good` 外部看门狗与粤语 PTT 属于 Phase 2.3–4 后续开发。  
 > **配套文档**：总览与命令见 [README.md](../README.md)；产品逻辑与阶段路线见 [architecture-and-mvp.md](./architecture-and-mvp.md)；显示光学与老花眼人因红线见 [display-spec.md](./display-spec.md)；后台与迷你专题周规范见 [02-admin-console-spec.md](./02-admin-console-spec.md)。  
 > **目标受众**：单人开发者与所有参与编码的 AI Agent。本文档锁死进程拓扑、IPC 协议、Phase 1 五表 DDL、媒体交付格式、按键/音频硬件处理及自动化防写崩契约，**写代码时以此文档为直接技术合同**。
 
@@ -14,7 +14,7 @@
 
 | systemd 用户单元 | 启动触发方式 | 权威职责边界 |
 | :--- | :--- | :--- |
-| **`edge-daemon.service`** | 挂到用户 `default.target`（`linger` 保障登录前即拉起，不等待 Xorg/PipeWire/外网） | **Phase 1 已实现**：独立 **Node 22** 运行时、独占 `better-sqlite3`（Electron 升级无须重编原生模块）、Unix Socket 控制面（`control.sock`）与运维管理面（`admin.sock` + `edge-admin` CLI）、批次原子导入、卷挂点与标识卫士、排期与手选所有权。<br>**Phase 2–4 规划**：5 秒 Back 逃生键（异步 `systemctl --user --no-block restart tv-kiosk.service`）、图形会话可用时的 PipeWire HDMI 路由，以及绑定回环端口经 **`Tailscale Serve`** 直供的 `/inbox` 收件口与 `Vite + React + Tailwind` 3-Tab 后台 PWA（见 [02-admin-console-spec.md](./02-admin-console-spec.md)）。 |
+| **`edge-daemon.service`** | 挂到用户 `default.target`（`linger` 保障登录前即拉起，不等待 Xorg/PipeWire/外网） | **Phase 1 已实现**：独立 **Node 22** 运行时、独占 `better-sqlite3`（Electron 升级无须重编原生模块）、Unix Socket 控制面（`control.sock`）与运维管理面（`admin.sock` + `edge-admin` CLI）、批次原子导入、卷挂点与标识卫士、排期与手选所有权。<br>**Phase 2.1–2.2 已实现**：Migration 002（`schema_meta` / `inbox` / `config_revisions` / `campaign_revisions` / `campaign_episodes`）、`Phase2Repository` 与绑定本地回环端口的后台 HTTP JSON API（现阶段统一强制 `Authorization: Bearer <token>`，不信任无代理校验的身份头）。<br>**Phase 2.3–4 规划**：5 秒 Back 逃生键（异步 `systemctl --user --no-block restart tv-kiosk.service`）、图形会话可用时的 PipeWire HDMI 路由、`Tailscale Serve` 可信代理身份联调与 `apps/admin-web` 静态托管（见 [02-admin-console-spec.md](./02-admin-console-spec.md)）。 |
 | **`tv-kiosk.service`** | `~/.xsession`（`kiosk-xsession.sh`）与 Openbox 会话脚本（`openbox-autostart.sh`）校验 X11、`1920x1080@60`、`-dpms` 后通过内核 `flock` 令牌锁串行导入 `DISPLAY`/`XAUTHORITY` 并执行 `systemctl --user restart --no-block tv-session.target`（`PartOf=tv-session.target`） | **Phase 1 已实现**：极薄 **Electron** 壳；1080p 暖暗色 4 动作大屏 UI；单 `<video>` 播放器（`PlayerAdapter` + RVFC 防黑闪揭幕）；`app://kiosk/media/<sha256>` 只读 Range 流式媒体读取；前端纯 TS 模态焦点状态机与 `1.5s` `OK` 屏障。 |
 
 ### 1.2 两条独立故障恢复线与安全隔离红线
@@ -262,7 +262,7 @@ deploy/debian/                     # [Phase 1 已实现] Debian 13 部署说明�
 ```
 *依赖规则*：仅允许 `apps/*`、`tools/*` 依赖 `packages/*`，`domain` 可依赖 `contracts`；内部依赖用 `workspace:*`；`preload` 单独打包为 `preload.cjs`；Mac 本机 Node 构建原生模块供开发测试，Debian 交付物在 Linux x64 构建，严禁直接拷 Mac 的 `node_modules` 上机。
 
-### 7.2 自动化防写崩契约与当前验证结果（`pnpm check` 全绿：8 文件 / 34 用例）
+### 7.2 自动化防写崩契约与当前验证结果（`pnpm check` 全绿：10 文件 / 42 用例）
 
 | 契约 / 回归文件 | 测试载体 | 必须断言的硬结果与当前状态 |
 | :--- | :--- | :--- |
@@ -271,6 +271,8 @@ deploy/debian/                     # [Phase 1 已实现] Debian 13 部署说明�
 | **契约 2：RPC 断线与耐久幂等** ([contract-2](../tests/contracts/contract-2-rpc-idempotency.test.ts)) | 真实 Unix Socket + 临时 SQLite | **[3/3 通过]** `select` 提交后丢弃 ACK 并 `SIGKILL` daemon，重发同一 `commandId` 仅产生一次选择；喂旧 `playbackId` 的 `ended` 事件，当前节目不动。 |
 | **契约 3：素材导入原子性** ([contract-3](../tests/contracts/contract-3-atomic-import.test.ts)) | 生产导入入口 + 小 MP4 夹具 | **[2/2 通过]** 损坏批次中任一文件，全批不可见；注入改名后、SQLite 提交前的崩溃，重跑只发布一次；同键不同内容报冲突；`admin.sock` 授权/撤权/备份验证通过。 |
 | **契约 4：真 Electron 媒体与恢复** ([contract-4](../tests/contracts/contract-4-electron-media-and-recovery.test.ts)) | Mac Electron Runner + 短 MP4 | **[2/2 通过]** 通过正式 `app://kiosk/media/<sha256>` 加载并验证 Range 200/206/416/HEAD、RVFC 首帧揭幕与临近片尾 seek；停掉 daemon 后仍能 seek 并继续播；重启 Kiosk 从刚落盘检查点续播同一节目。 |
-| **契约 5：兼容迁移与回滚门禁** ([contract-5](../tests/contracts/contract-5-migrations-and-rollback.test.ts)) | 磁盘旧库夹具 + 迁移脚本 | **[2/2 通过]** 从 v1 旧库夹具执行新迁移后，用旧版读写路径验继续看与选片不崩；遇不支持的更高 schema 版本明确报错退出；在线备份隔离验证通过。 |
+| **契约 5：兼容迁移与回滚门禁** ([contract-5](../tests/contracts/contract-5-migrations-and-rollback.test.ts)) | 磁盘旧库夹具 + 生产 v2 迁移 | **[2/2 通过]** 从 v1 旧库升级生产 v2 并写入收件箱/配置/专题数据后，用 v1 `last-good` 读写删清理路径不崩；遇不支持或失配的 `schema_meta` 明确报错退出；在线备份隔离验证通过。 |
 | **切片 4：素材工具与 Debian 会话** ([slice-4](../tests/contracts/slice-4-prepare-media-and-deploy.test.ts)) | 真 FFmpeg + `bash -n` + 仿真 X11/Openbox/systemd | **[4/4 通过]** 混源 SDR 像素 BT.709 转换、`1080p60` Level 4.2、`-16 LUFS`/`True Peak` 复测、锁防截断/防符号链接、清理失败不漏锁、`renamex_np` 防空目录竞争及状态化 `systemctl restart` 会话交接回归（注：N100 实体硬件/真实 `systemd --user` 待真机现场验收）。 |
 | **Phase 1 日常边界场景** ([everyday](../tests/contracts/phase1-everyday-scenarios.test.ts)) | `edge-daemon` + `domain` + 双 CLI 子进程 | **[4/4 通过]** 空库冷启动与首批导入自动起播、`checkpoint` 越界钳位/暂停语义/`resume` vs `fromStart`/片尾环绕清进度、`prepare-media --plan` 多片 CLI 批次及 `edge-admin` 全链路与越界备份拒收。 |
+| **Phase 2.1：Schema v2 与专题排期** ([phase2-foundation](../tests/contracts/phase2-foundation-schema-and-campaigns.test.ts)) | `openDatabase` v2 + `Phase2Repository` + `domain` | **[5/5 通过]** Migration 002 约束与删片 `ON DELETE SET NULL`、收件箱幂等/冲突、配置 Diff 与追加写回滚、专题乐观锁/主打窗防撞期/Scheme A 零统计、`19:30` 与跨午夜营业夜计算。 |
+| **Phase 2.2：回环后台 API 与 Bearer 认证** ([phase2-http](../tests/contracts/phase2-admin-http-api-and-auth.test.ts)) | `127.0.0.1` HTTP + `startEdgeDaemon` | **[3/3 通过]** 仅允许回环绑定且强制有效 Bearer（无 Bearer、伪造 `Tailscale-User-Login` 或非法 `Host` 均拒绝）、全接口 CRUD 与 `400/401/403/405/409/413/415` 防御（`Tailscale Serve` 身份透传留作可信代理单独联调项）。 |

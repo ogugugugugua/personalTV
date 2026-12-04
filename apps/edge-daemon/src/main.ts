@@ -1,7 +1,12 @@
 import path from 'node:path';
 import type Database from 'better-sqlite3';
 import { openDatabase } from './db/database.js';
+import { Phase2Repository } from './db/phase2-repository.js';
 import { EdgeRepository } from './db/repository.js';
+import {
+  AdminHttpServer,
+  type AdminHttpAuthConfig,
+} from './http/admin-http-server.js';
 import { BatchImporter } from './import/batch-importer.js';
 import {
   verifyMediaVolume,
@@ -14,11 +19,19 @@ import {
   type KioskRpcServerOptions,
 } from './rpc/unix-rpc-server.js';
 
+export interface EdgeDaemonAdminHttpConfig {
+  host?: string;
+  port: number;
+  allowedHosts?: readonly string[];
+  auth: AdminHttpAuthConfig;
+}
+
 export interface EdgeDaemonConfig {
   dbPath: string;
   mediaRoot: string;
   controlSocketPath: string;
   adminSocketPath: string;
+  adminHttp?: EdgeDaemonAdminHttpConfig;
   backupDir?: string;
   migrationsDir?: string;
   daemonEpoch?: string;
@@ -32,10 +45,12 @@ export interface EdgeDaemonConfig {
 export interface EdgeDaemonRuntime {
   db: Database.Database;
   repository: EdgeRepository;
+  phase2Repository: Phase2Repository;
   playoutService: PlayoutService;
   batchImporter: BatchImporter;
   kioskServer: KioskRpcServer;
   adminServer: AdminRpcServer;
+  adminHttpServer: AdminHttpServer | null;
   close: () => Promise<void>;
 }
 
@@ -61,6 +76,7 @@ export async function startEdgeDaemon(config: EdgeDaemonConfig): Promise<EdgeDae
 
   try {
     const repository = new EdgeRepository(db);
+    const phase2Repository = new Phase2Repository(db);
     const playoutService = new PlayoutService(repository, {
       ...(config.daemonEpoch !== undefined ? { daemonEpoch: config.daemonEpoch } : {}),
       ...(config.nowMs !== undefined ? { nowMs: config.nowMs } : {}),
@@ -101,9 +117,32 @@ export async function startEdgeDaemon(config: EdgeDaemonConfig): Promise<EdgeDae
       ...(config.nowMs !== undefined ? { nowMs: config.nowMs } : {}),
     });
 
+    const adminHttpServer = config.adminHttp
+      ? new AdminHttpServer({
+          port: config.adminHttp.port,
+          ...(config.adminHttp.host !== undefined ? { host: config.adminHttp.host } : {}),
+          ...(config.adminHttp.allowedHosts !== undefined
+            ? { allowedHosts: config.adminHttp.allowedHosts }
+            : {}),
+          auth: config.adminHttp.auth,
+          repository,
+          phase2Repository,
+          playoutService,
+          ...(config.nowMs !== undefined ? { nowMs: config.nowMs } : {}),
+        })
+      : null;
+
     await kioskServer.start();
     try {
       await adminServer.start();
+      if (adminHttpServer) {
+        try {
+          await adminHttpServer.start();
+        } catch (err) {
+          await adminServer.close();
+          throw err;
+        }
+      }
     } catch (err) {
       await kioskServer.close();
       throw err;
@@ -113,6 +152,9 @@ export async function startEdgeDaemon(config: EdgeDaemonConfig): Promise<EdgeDae
     const close = async () => {
       if (closed) return;
       closed = true;
+      if (adminHttpServer) {
+        await adminHttpServer.close();
+      }
       await adminServer.close();
       await kioskServer.close();
       db.close();
@@ -121,10 +163,12 @@ export async function startEdgeDaemon(config: EdgeDaemonConfig): Promise<EdgeDae
     return {
       db,
       repository,
+      phase2Repository,
       playoutService,
       batchImporter,
       kioskServer,
       adminServer,
+      adminHttpServer,
       close,
     };
   } catch (err) {
@@ -144,6 +188,34 @@ export function resolveDefaultEdgeDaemonConfig(): EdgeDaemonConfig {
   const expectedVolumeId = process.env.LAODOU_MEDIA_VOLUME_ID;
   const allowMountSkip = process.env.LAODOU_REQUIRE_MOUNTPOINT === '0';
 
+  let adminHttp: EdgeDaemonAdminHttpConfig | undefined;
+  const httpPortRaw = process.env.LAODOU_ADMIN_HTTP_PORT?.trim();
+  if (httpPortRaw) {
+    if (!/^\d+$/.test(httpPortRaw)) {
+      throw new Error(`Invalid LAODOU_ADMIN_HTTP_PORT: "${httpPortRaw}"`);
+    }
+    const parsedPort = Number(httpPortRaw);
+    const bearerTokens = (process.env.LAODOU_ADMIN_TOKEN ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (bearerTokens.length === 0) {
+      throw new Error('LAODOU_ADMIN_HTTP_PORT requires non-empty LAODOU_ADMIN_TOKEN');
+    }
+    const allowedHosts = (process.env.LAODOU_ADMIN_ALLOWED_HOSTS ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    adminHttp = {
+      host: process.env.LAODOU_ADMIN_HTTP_HOST?.trim() || '127.0.0.1',
+      port: parsedPort,
+      ...(allowedHosts.length > 0 ? { allowedHosts } : {}),
+      auth: {
+        bearerTokens,
+      },
+    };
+  }
+
   return {
     dbPath: process.env.LAODOU_DB_PATH || path.join(stateDir, 'laodou.sqlite'),
     backupDir: process.env.LAODOU_BACKUP_DIR || path.join(stateDir, 'backups'),
@@ -152,6 +224,7 @@ export function resolveDefaultEdgeDaemonConfig(): EdgeDaemonConfig {
       process.env.LAODOU_CONTROL_SOCKET || path.join(runtimeDir, 'laodou-tv', 'control.sock'),
     adminSocketPath:
       process.env.LAODOU_ADMIN_SOCKET || path.join(runtimeDir, 'laodou-tv', 'admin.sock'),
+    ...(adminHttp !== undefined ? { adminHttp } : {}),
     volumeOptions: {
       ...(expectedVolumeId ? { expectedVolumeId } : {}),
       requireMountpoint: process.platform === 'linux' && !allowMountSkip,

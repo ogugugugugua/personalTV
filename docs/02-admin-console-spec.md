@@ -1,7 +1,7 @@
 # 「老豆私人内参台」后台管理系统、迷你专题周与外源投递设计规范
 
 > **文档状态**：正式配套规格基线（**v1.0，严格对齐 v3.0 五大底层公理**）  
-> **当前实现状态**：**Phase 2–4 规划文档（`apps/admin-web`、`Tailscale Serve`、`/inbox` 与专题周表尚未开始编码）**。Phase 1 仅先落地了供本机运维使用的 `admin.sock` + `edge-admin` CLI（`authorize-source` / `import` / `backup`），以及契约 5 的 SQLite `last-good` 向后兼容验证门禁，详见 [README.md](../README.md)。  
+> **当前实现状态**：**Phase 2 切片 2.1（Migration 002 与专题/配置/收件箱持久化）与切片 2.2（回环 HTTP API 统一 Bearer 认证）已落盘本地并通过 Mac 回环验证（10 文件 / 42 用例）**；`apps/admin-web`（3-Tab PWA）、切片 2.3–2.5 及 **`Tailscale Serve` 可信代理身份联调**仍待后续开发与联调。Phase 1 已落地本机 `admin.sock` + `edge-admin` CLI（`authorize-source` / `import` / `backup`）及契约 5 的 SQLite `last-good` 兼容验证门禁，详见 [README.md](../README.md)。  
 > **上游权威基线**：本规范与 [architecture-and-mvp.md](./architecture-and-mvp.md)（v3.0）、[display-spec.md](./display-spec.md) 及 [tech-implementation-spec.md](./tech-implementation-spec.md)（工程实现规格 v1.0）共同构成项目开发唯一权威依据（Single Source of Truth）。  
 > **适用范围**：定义异地单人管理员（白天 iPhone 碎片化轻操 + 晚上电脑深度编排）使用的编审工作台、**迷你专题周（Mini-Series）**全生命周期、**电脑经 Tailscale 外源 MP4 + manifest 投递通道**，以及不破坏 `last-good` 回滚的最小增量数据库与运维防呆合同。
 
@@ -30,7 +30,8 @@
 
 ### 2.1 技术选型与安全边界
 * **前端形态**：**`Vite + React + Tailwind`** 静态构建为响应式 PWA（可添加至 iPhone 主屏幕），构建产物随 `releases/<version>` 与 `last-good` 原子发布与回滚，详见 [tech-implementation-spec.md](./tech-implementation-spec.md)。
-* **服务与访问**：由无头常驻的 **`edge-daemon`（Node 22）** 回环 HTTP 同源托管静态页与精简 JSON API，经 **`Tailscale Serve`** 私网直供子女的 iPhone 与个人电脑（零公网暴露、零额外登录系统、沿用 v3.0 最小权限 ACL；重启 `tv-kiosk` 界面绝不中断后台编排、iPhone 投喂与大文件续传）。
+* **服务与访问**：由无头常驻的 **`edge-daemon`（Node 22）** 仅绑定本地回环地址（`127.0.0.1` / `::1` / `localhost`）提供后台 JSON API，后续同源托管静态页并经 **`Tailscale Serve`** 私网直供子女的 iPhone 与个人电脑（零公网暴露、沿用 v3.0 最小权限 ACL；重启 `tv-kiosk` 界面绝不中断后台编排、iPhone 投喂与大文件续传）。
+  * **Slice 2.2 本地可用模式统一 Bearer 认证红线**：在未建立可信反向代理边界（如实机 `Tailscale Serve` 上游边界核验）前，纯 TCP 回环监听严禁仅凭“回环来源 + 请求体/身份头（如 `Tailscale-User-Login`）”授权；所有本地 HTTP 请求必须携带有效 `Authorization: Bearer <token>`（SHA-256 + 常时间比对 + `Host` 防重绑定），无有效 Bearer 一律 `401` 拒收。**`Tailscale Serve` 身份接入留作单独的可信代理联调项**，须结合已校验的可信代理通道后方可启用。
 * **并发与幂等契约**：
   * iPhone 快捷指令断网重发强制复用 `submission_id` 幂等；
   * 手机端操作回执严格区分三态：**「已收件」➔「待校验 / 已通过校验」➔「已发布上屏」**；

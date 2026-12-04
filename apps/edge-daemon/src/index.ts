@@ -1,5 +1,7 @@
 export * from './db/database.js';
 export * from './db/repository.js';
+export * from './db/phase2-repository.js';
+export * from './http/admin-http-server.js';
 export * from './playout/playout-service.js';
 export * from './rpc/unix-rpc-server.js';
 export * from './platform/volume-guard.js';

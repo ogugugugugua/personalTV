@@ -31,15 +31,15 @@
 
 ---
 
-## 📦 当前项目进度（Phase 1 软件闭环已完成，待 N100 真机验收）
+## 📦 当前项目进度（Phase 1 软件闭环 + Phase 2 切片 2.1–2.2 已落盘本地，待 N100 真机与可信代理联调）
 
-Phase 1 全 4 个代码切片已实现并通过本地 `pnpm check`（含真实 Unix Socket / SQLite / Electron / FFmpeg / bash 会话脚本验证）：
+Phase 1 全 4 切片与 Phase 2 切片 2.1–2.2 已实现并通过本地 `pnpm check`（含真实 Unix Socket / SQLite / 127.0.0.1 Bearer HTTP / Electron / FFmpeg / bash 会话脚本验证）：
 
 | 模块 / 目录 | 当前状态 | 说明 |
 | :--- | :--- | :--- |
-| [packages/contracts](./packages/contracts/src/index.ts) | 已实现 | `Manifest` / `Snapshot` / 3 方法 NDJSON RPC (`attach` / `select` / `report`) schema 与常数 |
-| [packages/domain](./packages/domain/src/index.ts) | 已实现 | 纯 TS 状态机、片尾 `1.5s` 单调时钟 `OK` 屏障、营业夜 `night_id` 与诚实强意图统计 |
-| [apps/edge-daemon](./apps/edge-daemon/src/main.ts) | 已实现 | Node 22 常驻服务：`better-sqlite3` Migration 001 五表、`control.sock` / `admin.sock`、批次原子导入、卷挂点卫士、`edge-admin` CLI |
+| [packages/contracts](./packages/contracts/src/index.ts) | 已实现 | `Manifest` / `Snapshot` / 3 方法 NDJSON RPC (`attach` / `select` / `report`) 与 Phase 2 配置/收件箱/专题修订 schema |
+| [packages/domain](./packages/domain/src/index.ts) | 已实现 | 纯 TS 状态机、`1.5s` 单调时钟 `OK` 屏障、`Asia/Shanghai` 营业夜时钟、诚实强意图统计与专题日历发行计算 |
+| [apps/edge-daemon](./apps/edge-daemon/src/main.ts) | 已实现 | Node 22 常驻服务：`better-sqlite3` Migration 001 + 002、`control.sock` / `admin.sock`、回环后台 HTTP API（统一 Bearer 认证）、批次原子导入、卷挂点卫士、`edge-admin` CLI |
 | [apps/tv-kiosk](./apps/tv-kiosk/src/main/main.ts) | 已实现 | Electron 沙箱壳（`sandbox: true`、`contextIsolation: true`）、`app://kiosk/media/<sha256>` Range 流式读盘、1080p 暖暗色 4 动作 UI、防黑闪 `requestVideoFrameCallback` 首帧揭幕 |
 | [tools/media](./tools/media/README.md) | 已实现 | `@laodou/prepare-media` 离线转码与打包 CLI（混源 SDR BT.709 色彩转换、双遍 `loudnorm` + 解码复测、内核排他锁与原子拒绝覆盖提交） |
 | [deploy/debian](./deploy/debian/README.md) | 已实现 | `edge-daemon.service` / `tv-session.target` / `tv-kiosk.service` 单元，以及 `~/.xsession` + Openbox 启动与 `flock` 会话令牌交接脚本 |
@@ -67,7 +67,7 @@ node apps/edge-daemon/dist/cli/edge-admin.js backup <destPath>
 
 ---
 
-## ✅ 已验证的自动化测试（Mac 本地 `pnpm check` 全绿：8 文件 / 34 用例）
+## ✅ 已验证的自动化测试（Mac 本地 `pnpm check` 全绿：10 文件 / 42 用例）
 
 | 测试文件 | 用例数 | 实际覆盖的真实行为 |
 | :--- | :---: | :--- |
@@ -76,9 +76,11 @@ node apps/edge-daemon/dist/cli/edge-admin.js backup <destPath>
 | [contract-2-rpc-idempotency.test.ts](./tests/contracts/contract-2-rpc-idempotency.test.ts) | 3 | 真实 Unix Socket + SQLite：`select` 后 `SIGKILL` 恢复原凭据幂等、旧 `playbackId` 拒绝推进、超长 NDJSON 帧防御 |
 | [contract-3-atomic-import.test.ts](./tests/contracts/contract-3-atomic-import.test.ts) | 2 | 坏批整批不可见、改名后/落库前崩溃重跑原子幂等、同键异哈希冲突拒收、`admin.sock` 授权/撤权/在线备份 |
 | [contract-4-electron-media-and-recovery.test.ts](./tests/contracts/contract-4-electron-media-and-recovery.test.ts) | 2 | 真 Electron 沙箱加载 `app://kiosk/media/<sha256>` Range 200/206/416/HEAD、RVFC 首帧揭幕、断 daemon 离线 seek/续播、重连与崩溃断点续播 |
-| [contract-5-migrations-and-rollback.test.ts](./tests/contracts/contract-5-migrations-and-rollback.test.ts) | 2 | 加法 v2 迁移后 v1 `last-good` 读写兼容、失败回滚、高版本数据库明确拒启动、热库备份隔离 |
+| [contract-5-migrations-and-rollback.test.ts](./tests/contracts/contract-5-migrations-and-rollback.test.ts) | 2 | 生产 v2 加法迁移后填充数据再切回 v1 `last-good` 读写删兼容、失败回滚、高版本/`schema_meta` 失配拒启动、热库备份隔离 |
 | [slice-4-prepare-media-and-deploy.test.ts](./tests/contracts/slice-4-prepare-media-and-deploy.test.ts) | 4 | 真 FFmpeg 混源 SDR 像素转换、`1080p60` Level 4.2、`-16 LUFS`/`True Peak` 复测、锁防截断/防符号链接、`renamex_np` 防空目录竞争，及 X11/Openbox/状态化 systemd 交接仿真 |
 | [phase1-everyday-scenarios.test.ts](./tests/contracts/phase1-everyday-scenarios.test.ts) | 4 | 空库冷启动 + 首包导入自动起播、`checkpoint` 越界钳位/暂停不刷新播放时间/`resume` vs `fromStart`/片尾环绕清进度、`prepare-media --plan` 多片 CLI 批次、`edge-admin` 子进程全链路与防越界备份 |
+| [phase2-foundation-schema-and-campaigns.test.ts](./tests/contracts/phase2-foundation-schema-and-campaigns.test.ts) | 5 | Migration 002 约束与 `ON DELETE SET NULL`、收件箱幂等/冲突、配置 Diff 与追加写回滚、专题编辑乐观锁/主打窗防撞期/Scheme A 零统计、19:30 日历发行与跨午夜延续 |
+| [phase2-admin-http-api-and-auth.test.ts](./tests/contracts/phase2-admin-http-api-and-auth.test.ts) | 3 | `127.0.0.1` 回环后台 HTTP 仅认有效 Bearer（拒绝无 Bearer/伪造 `Tailscale-User-Login`/错误 `Host`）、收件箱/配置/专题排期 CRUD 与 400/405/413/415 防御 |
 
 ---
 
@@ -88,7 +90,7 @@ node apps/edge-daemon/dist/cli/edge-admin.js backup <destPath>
    * **硬件与物理退路**：采购阶段一清单（N100 16GB/1TB 确认来电自启 + 手动 2 进 1 出 HDMI 切换器 + 2.4G 学习语音遥控器 + 可选 MS2130），完成双人 10 次切源与拔电独立逃生，以及 MS2130 直播源 HDCP 摸底。
    * **Debian 13 真机部署**：在 N100 Linux x64 环境运行 `pnpm install && pnpm build`（编译 `better-sqlite3`），挂载 `/srv/tv-media`、安装 [deploy/debian](./deploy/debian/README.md) 单元与 `~/.xsession`，实测 `intel_gpu_top` 1 小时 1080p60 羽球硬解及 `1.5m` 老电视安全区/`24em–26em`/音量对齐。
    * **首批素材上线**：使用 `./tools/media/prepare-media` 处理 8–12 集离线授权样片，经 `edge-admin authorize-source` + `edge-admin import` 导入 N100 试播。
-2. **Phase 2–4 后续开发（尚未启动）**：
-   * `apps/admin-web`（`Vite + React + Tailwind` 3-Tab 工作台 PWA）与 `edge-daemon` 同源回环 HTTP + `Tailscale Serve` 私网托管。
-   * 迷你专题周（`campaign_revisions` / `campaign_episodes`）、电脑经 Tailscale 外源 `MP4 + manifest` 断点投递、新手/成熟分级审片与月度预算熔断。
-   * MStar HDMI 热插拔 PipeWire 音频流迁移、2.4G 遥控器 `evdev` 5 秒长按返回逃生键、片尾 0–2 条分支与纵向逻辑卡、`glossary` 胶囊与粤语半双工 PTT 伴看，以及 `releases/<version>` + `last-good` 双槽外部看门狗。
+2. **Phase 2–4 后续开发（切片 2.1–2.2 已在本地工作区，余项待续）**：
+   * **可信代理身份联调（独立项）**：在实机建立 `Tailscale Serve` 可信反向代理边界与校验后，再接入身份透传；未联调前纯 TCP 回环端口统一仅接受 Bearer Token。
+   * **Phase 2 剩余切片**：外源投递预检入库流水线（切片 2.3）、`apps/admin-web` `Vite + React + Tailwind` 3-Tab 工作台（切片 2.4），以及大屏「今晚专题」直入卡与 `3+1+1+1` 片架配额渲染（切片 2.5）。
+   * **Phase 3–4 能力**：MStar HDMI 热插拔 PipeWire 音频流迁移、2.4G 遥控器 `evdev` 5 秒长按返回逃生键、片尾 0–2 条分支与纵向逻辑卡、`glossary` 胶囊与粤语半双工 PTT 伴看，以及 `releases/<version>` + `last-good` 双槽外部看门狗。
