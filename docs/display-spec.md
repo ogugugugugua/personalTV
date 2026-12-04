@@ -106,3 +106,7 @@
 - **物理 HDMI 接口约束（重要）**：该老电视机身**仅有 1 个 HDMI 接口**，不支持多设备分别直连电视双 HDMI 口，外接播放主机与原 IPTV 机顶盒必须通过物理切换器或采集方案协调接入。
 - **无 DPMS 自动亮灭**：电视不支持信号自动开关屏，必须使用**带红外学习的遥控器**控制电视开关；软件端保持低功耗黑屏屏保常驻，且必须保留爸妈熟悉的物理关机路径。
 - **4K 信号说明**：实测该面板底层物理像素为原生 **`1920 × 1080`**（`NativeFormatHorizontalPixels = 1920`），即使向其输入 4K 信号也不会增加物理显示像素，且当前链路仅支持 ≤30Hz 掉帧严重；因此**永久锁定 `1920 × 1080 @ 60Hz`（1x 点对点）为唯一最优输出模式**。
+
+### 4.7 当前代码落实与待真机核验状态
+* **已在 Phase 1 代码落实**：[tv-kiosk 样式表](../apps/tv-kiosk/src/renderer/styles.css) 已固定 `1920×1080`、四周 `65px/115px` 安全内边距、暖炭灰/象牙白配色、`4px` 琥珀金焦点框与 `180ms` 淡入淡出防黑闪幕布；[openbox-autostart.sh](../deploy/debian/session/openbox-autostart.sh) 强制校验目标 HDMI 口为 `1920x1080@60` 且关闭屏保与 `DPMS`（绝不调 `dpms force off`）；[tools/media](../tools/media/README.md) 强制 `8-bit SDR (bt709)` 像素转换与双遍 `-16 ± 1 LUFS` / `True Peak ≤ -1.5 dBTP` 解码复测（由 [slice-4-prepare-media-and-deploy.test.ts](../tests/contracts/slice-4-prepare-media-and-deploy.test.ts) 验证）。
+* **仍待 N100 + 52 寸 MStar 电视真机验收**：1.5 米沙发位核查电视机身“点对点/仅扫描”设置与实际过扫描裁切、中/粤文字号清晰度、电视自带扬声器对白响度平衡，以及开关切换器后的信号保持。

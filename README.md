@@ -27,11 +27,68 @@
    * **最严反监控（方案 A 定稿）**：后台完全不展示整套或单集专题的点击/观看统计摘要，仅保留「子领域毕业复核办理项」；策略变更 100%「AI 提议 + 人工审批」，提供结构化开关矩阵（配置态 vs 生效态 vs 显式关闭）与一键回滚
    * **迷你专题周（Mini-Series）与 Phase 2 增量**：3～5 集短连载 + 电脑外源 MP4 `Tailscale` 断点投递，SQLite 仅加法新增 `campaign_revisions` 与 `campaign_episodes` 两张表并严格验证 `last-good` 兼容
 
-*(历史归档占位：`docs/00-early-brainstorm-virtual-live.md` 与 `docs/01-system-architecture-and-roadmap.md` 均已合并归档，不再作为开发依据。)*
+*(历史归档占位：`docs/00-early-brainstorm-virtual-live.md` 与 `docs/01-system-architecture-and-roadmap.md` 保留原始背景并已加顶部当前文档入口，均不再作为工程开发依据。)*
 
 ---
 
-## 🚀 当前行动起点（Phase 1）
+## 📦 当前项目进度（Phase 1 软件闭环已完成，待 N100 真机验收）
 
-1. **今天立即下单（阶段一必买）**：静音 `N100 / 16GB / 1TB NVMe` Mini PC（核实整机 BIOS 来电自启）+ 手动 2 进 1 出 HDMI 切换器（可关自动抢占 + 独立供电）+ 2.4G USB 接收器红外学习语音遥控器（配 USB 2.0 短延长线避干扰）；可顺手同单买 `MS2130` 采集卡作 HDCP 摸底测试。
-2. **首版代码目标**：按 [tech-implementation-spec.md](./docs/tech-implementation-spec.md) 搭建 `pnpm` Monorepo（`edge-daemon` + `tv-kiosk` + `contracts` + `domain` + `tools/media`）与 5 条自动化契约测试，先跑通 **4 个极简核心动作（开机即播/进片单、选片播放、返回、继续看）**，拷入首批 8–12 集 `H.264/AAC SDR` 授权样片完成首周客厅真机验收。
+Phase 1 全 4 个代码切片已实现并通过本地 `pnpm check`（含真实 Unix Socket / SQLite / Electron / FFmpeg / bash 会话脚本验证）：
+
+| 模块 / 目录 | 当前状态 | 说明 |
+| :--- | :--- | :--- |
+| [packages/contracts](./packages/contracts/src/index.ts) | 已实现 | `Manifest` / `Snapshot` / 3 方法 NDJSON RPC (`attach` / `select` / `report`) schema 与常数 |
+| [packages/domain](./packages/domain/src/index.ts) | 已实现 | 纯 TS 状态机、片尾 `1.5s` 单调时钟 `OK` 屏障、营业夜 `night_id` 与诚实强意图统计 |
+| [apps/edge-daemon](./apps/edge-daemon/src/main.ts) | 已实现 | Node 22 常驻服务：`better-sqlite3` Migration 001 五表、`control.sock` / `admin.sock`、批次原子导入、卷挂点卫士、`edge-admin` CLI |
+| [apps/tv-kiosk](./apps/tv-kiosk/src/main/main.ts) | 已实现 | Electron 沙箱壳（`sandbox: true`、`contextIsolation: true`）、`app://kiosk/media/<sha256>` Range 流式读盘、1080p 暖暗色 4 动作 UI、防黑闪 `requestVideoFrameCallback` 首帧揭幕 |
+| [tools/media](./tools/media/README.md) | 已实现 | `@laodou/prepare-media` 离线转码与打包 CLI（混源 SDR BT.709 色彩转换、双遍 `loudnorm` + 解码复测、内核排他锁与原子拒绝覆盖提交） |
+| [deploy/debian](./deploy/debian/README.md) | 已实现 | `edge-daemon.service` / `tv-session.target` / `tv-kiosk.service` 单元，以及 `~/.xsession` + Openbox 启动与 `flock` 会话令牌交接脚本 |
+| [scripts/check-deps.mjs](./scripts/check-deps.mjs) | 已实现 | 依赖方向门禁（确保 `renderer` 不引入 Node/Debian 代码、`better-sqlite3` 仅留在 `edge-daemon`） |
+
+---
+
+## 🛠️ 常用开发与验收命令
+
+```bash
+# 安装依赖（Mac 本地运行构建与测试；Debian N100 须在目标 Linux x64 本机重装原生依赖）
+pnpm install
+
+# 全量静态检查 + 构建 + 依赖边界校验 + 全套自动化契约测试
+pnpm check
+
+# 离线 SDR 素材转码与 manifest 打包工具（需先完成 pnpm build）
+./tools/media/prepare-media --help
+
+# edge-daemon 管理 CLI（默认连 $XDG_RUNTIME_DIR/laodou-tv/admin.sock，可用 LAODOU_ADMIN_SOCKET 覆盖）
+node apps/edge-daemon/dist/cli/edge-admin.js authorize-source <sourceKey> <displayName> <licenseState> <permissionNote>
+node apps/edge-daemon/dist/cli/edge-admin.js import <batchId>
+node apps/edge-daemon/dist/cli/edge-admin.js backup <destPath>
+```
+
+---
+
+## ✅ 已验证的自动化测试（Mac 本地 `pnpm check` 全绿：8 文件 / 34 用例）
+
+| 测试文件 | 用例数 | 实际覆盖的真实行为 |
+| :--- | :---: | :--- |
+| [contracts.test.ts](./packages/contracts/src/contracts.test.ts) | 7 | RPC / manifest schema、越界数字、合法字符及 `MAX_NDJSON_LINE_BYTES + 1` 帧拒收 |
+| [contract-1-barrier-and-telemetry.test.ts](./tests/contracts/contract-1-barrier-and-telemetry.test.ts) | 10 | 第 11s 聚焦 / 第 12s 续播 / 第 13s `OK` 1.5s 单调时钟屏障吞键、手选直入即时响应、6h 空屋与合成探针 = 0 偏好加分、跨零点营业夜合并 |
+| [contract-2-rpc-idempotency.test.ts](./tests/contracts/contract-2-rpc-idempotency.test.ts) | 3 | 真实 Unix Socket + SQLite：`select` 后 `SIGKILL` 恢复原凭据幂等、旧 `playbackId` 拒绝推进、超长 NDJSON 帧防御 |
+| [contract-3-atomic-import.test.ts](./tests/contracts/contract-3-atomic-import.test.ts) | 2 | 坏批整批不可见、改名后/落库前崩溃重跑原子幂等、同键异哈希冲突拒收、`admin.sock` 授权/撤权/在线备份 |
+| [contract-4-electron-media-and-recovery.test.ts](./tests/contracts/contract-4-electron-media-and-recovery.test.ts) | 2 | 真 Electron 沙箱加载 `app://kiosk/media/<sha256>` Range 200/206/416/HEAD、RVFC 首帧揭幕、断 daemon 离线 seek/续播、重连与崩溃断点续播 |
+| [contract-5-migrations-and-rollback.test.ts](./tests/contracts/contract-5-migrations-and-rollback.test.ts) | 2 | 加法 v2 迁移后 v1 `last-good` 读写兼容、失败回滚、高版本数据库明确拒启动、热库备份隔离 |
+| [slice-4-prepare-media-and-deploy.test.ts](./tests/contracts/slice-4-prepare-media-and-deploy.test.ts) | 4 | 真 FFmpeg 混源 SDR 像素转换、`1080p60` Level 4.2、`-16 LUFS`/`True Peak` 复测、锁防截断/防符号链接、`renamex_np` 防空目录竞争，及 X11/Openbox/状态化 systemd 交接仿真 |
+| [phase1-everyday-scenarios.test.ts](./tests/contracts/phase1-everyday-scenarios.test.ts) | 4 | 空库冷启动 + 首包导入自动起播、`checkpoint` 越界钳位/暂停不刷新播放时间/`resume` vs `fromStart`/片尾环绕清进度、`prepare-media --plan` 多片 CLI 批次、`edge-admin` 子进程全链路与防越界备份 |
+
+---
+
+## 📋 待完成事项
+
+1. **Phase 1 N100 + 客厅真机验收（软件就绪，硬件现场待测）**：
+   * **硬件与物理退路**：采购阶段一清单（N100 16GB/1TB 确认来电自启 + 手动 2 进 1 出 HDMI 切换器 + 2.4G 学习语音遥控器 + 可选 MS2130），完成双人 10 次切源与拔电独立逃生，以及 MS2130 直播源 HDCP 摸底。
+   * **Debian 13 真机部署**：在 N100 Linux x64 环境运行 `pnpm install && pnpm build`（编译 `better-sqlite3`），挂载 `/srv/tv-media`、安装 [deploy/debian](./deploy/debian/README.md) 单元与 `~/.xsession`，实测 `intel_gpu_top` 1 小时 1080p60 羽球硬解及 `1.5m` 老电视安全区/`24em–26em`/音量对齐。
+   * **首批素材上线**：使用 `./tools/media/prepare-media` 处理 8–12 集离线授权样片，经 `edge-admin authorize-source` + `edge-admin import` 导入 N100 试播。
+2. **Phase 2–4 后续开发（尚未启动）**：
+   * `apps/admin-web`（`Vite + React + Tailwind` 3-Tab 工作台 PWA）与 `edge-daemon` 同源回环 HTTP + `Tailscale Serve` 私网托管。
+   * 迷你专题周（`campaign_revisions` / `campaign_episodes`）、电脑经 Tailscale 外源 `MP4 + manifest` 断点投递、新手/成熟分级审片与月度预算熔断。
+   * MStar HDMI 热插拔 PipeWire 音频流迁移、2.4G 遥控器 `evdev` 5 秒长按返回逃生键、片尾 0–2 条分支与纵向逻辑卡、`glossary` 胶囊与粤语半双工 PTT 伴看，以及 `releases/<version>` + `last-good` 双槽外部看门狗。

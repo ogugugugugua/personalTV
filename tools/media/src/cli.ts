@@ -46,55 +46,55 @@ export async function runCli(argv: string[]): Promise<number> {
     return args.help === 'true' ? 0 : 1;
   }
 
-  let plan: BatchPlan;
-  if (args.plan) {
-    const rawText = fs.readFileSync(path.resolve(args.plan), 'utf8');
-    plan = JSON.parse(rawText) as BatchPlan;
-  } else {
-    const batchId = args['batch-id'];
-    const outDir = args['out-dir'];
-    const inputPath = args.input;
-    const sourceKey = args['source-key'];
-    const externalKey = args['external-key'];
-    const title = args.title;
+  try {
+    let plan: BatchPlan;
+    if (args.plan) {
+      const rawText = fs.readFileSync(path.resolve(args.plan), 'utf8');
+      plan = JSON.parse(rawText) as BatchPlan;
+    } else {
+      const batchId = args['batch-id'];
+      const outDir = args['out-dir'];
+      const inputPath = args.input;
+      const sourceKey = args['source-key'];
+      const externalKey = args['external-key'];
+      const title = args.title;
 
-    if (!batchId || !outDir || !inputPath || !sourceKey || !externalKey || !title) {
-      printUsage();
-      return 1;
+      if (!batchId || !outDir || !inputPath || !sourceKey || !externalKey || !title) {
+        printUsage();
+        return 1;
+      }
+
+      const item: BatchPlanItem = {
+        inputPath,
+        sourceKey,
+        externalKey,
+        title,
+        ...(args.series !== undefined ? { series: args.series } : {}),
+        ...(args.order !== undefined ? { order: Number(args.order) } : {}),
+        ...(args['video-stream'] !== undefined
+          ? { videoStreamIndex: Number(args['video-stream']) }
+          : {}),
+        ...(args['audio-stream'] !== undefined
+          ? { audioStreamIndex: Number(args['audio-stream']) }
+          : {}),
+        ...(args['assume-sdr-color'] === 'bt709' ? { assumeSdrColor: 'bt709' as const } : {}),
+      };
+      plan = {
+        batchId,
+        outDir,
+        items: [item],
+      };
     }
 
-    const item: BatchPlanItem = {
-      inputPath,
-      sourceKey,
-      externalKey,
-      title,
-      ...(args.series !== undefined ? { series: args.series } : {}),
-      ...(args.order !== undefined ? { order: Number(args.order) } : {}),
-      ...(args['video-stream'] !== undefined
-        ? { videoStreamIndex: Number(args['video-stream']) }
+    const options: PrepareMediaOptions = {
+      ...(args.preset !== undefined
+        ? { preset: args.preset as NonNullable<PrepareMediaOptions['preset']> }
         : {}),
-      ...(args['audio-stream'] !== undefined
-        ? { audioStreamIndex: Number(args['audio-stream']) }
-        : {}),
-      ...(args['assume-sdr-color'] === 'bt709' ? { assumeSdrColor: 'bt709' as const } : {}),
+      ...(args.crf !== undefined ? { crf: Number(args.crf) } : {}),
+      ...(args['ffmpeg-bin'] !== undefined ? { ffmpegBin: args['ffmpeg-bin'] } : {}),
+      ...(args['ffprobe-bin'] !== undefined ? { ffprobeBin: args['ffprobe-bin'] } : {}),
     };
-    plan = {
-      batchId,
-      outDir,
-      items: [item],
-    };
-  }
 
-  const options: PrepareMediaOptions = {
-    ...(args.preset !== undefined
-      ? { preset: args.preset as NonNullable<PrepareMediaOptions['preset']> }
-      : {}),
-    ...(args.crf !== undefined ? { crf: Number(args.crf) } : {}),
-    ...(args['ffmpeg-bin'] !== undefined ? { ffmpegBin: args['ffmpeg-bin'] } : {}),
-    ...(args['ffprobe-bin'] !== undefined ? { ffprobeBin: args['ffprobe-bin'] } : {}),
-  };
-
-  try {
     const result = await prepareMediaBatch(plan, options);
     for (const report of result.itemReports) {
       if (report.needsManualAudioReview) {

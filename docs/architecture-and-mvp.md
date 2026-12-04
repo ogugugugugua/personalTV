@@ -181,7 +181,7 @@ flowchart LR
 
 ### 4.2 SQLite 核心数据模型（Phase 1 先落 5 表，渐进演化至 14+2 表）
 
-Phase 1 先建 **5 张核心表**（`sources`、`items`、`play_progress`、`events`、`app_state`，完整 Migration 001 DDL 与双槽兼容规则见 [tech-implementation-spec.md#3](./tech-implementation-spec.md#3)），后续通过向后兼容的 `PRAGMA user_version` 顺序迁移逐步扩展至下述完整模型（另含 [02-admin-console-spec.md](./02-admin-console-spec.md) 新增的 2 张迷你专题周加法表 `campaign_revisions` / `campaign_episodes`）。所有时间戳用毫秒整数，**营业夜（`night_id`）按 `Asia/Shanghai` 中午 `12:00` 至次日 `12:00` 切分**（防跨零点拆成两晚重复计票），写连接强制 `PRAGMA foreign_keys = ON`。
+Phase 1 先建 **5 张核心表**（`sources`、`items`、`play_progress`、`events`、`app_state`，完整 Migration 001 DDL 与双槽兼容规则见 [tech-implementation-spec.md](./tech-implementation-spec.md) 第 3 节），后续通过向后兼容的 `PRAGMA user_version` 顺序迁移逐步扩展至下述完整模型（另含 [02-admin-console-spec.md](./02-admin-console-spec.md) 新增的 2 张迷你专题周加法表 `campaign_revisions` / `campaign_episodes`）。所有时间戳用毫秒整数，**营业夜（`night_id`）按 `Asia/Shanghai` 中午 `12:00` 至次日 `12:00` 切分**（防跨零点拆成两晚重复计票），写连接强制 `PRAGMA foreign_keys = ON`。
 
 | 表名 | 核心字段与关键约束 | 防错契约 |
 | :--- | :--- | :--- |
@@ -305,6 +305,11 @@ stateDiagram-v2
 ---
 
 ## 六、 务实分阶段交付路线图与发版五条红线测试
+
+> **当前交付进度校准**：
+> * **Phase 1 软件栈已完成并通过 Mac 本地 `pnpm check`（8 文件 / 34 用例全绿）**：已完成 Monorepo、`edge-daemon`（SQLite 五表、Unix Socket、原子导入、`edge-admin`）、`tv-kiosk`（Electron 沙箱、`app://kiosk/media/` Range 流式读盘、1080p 4 动作 UI 与 RVFC 揭幕）、`tools/media` 离线标准化 CLI 与 `deploy/debian` 部署脚本，详见 [README.md](../README.md)。
+> * **仍待 N100 + 客厅真机验收**：阶段一硬件采购与手动切换器接线、Linux x64 原生编译、双人 10 次切源+拔电逃生、N100 1080p60 1 小时硬解、1.5m 老电视光学/字号/响度实测、MS2130 HDCP 与 2.4G `evtest` 摸底、拷入首批 8–12 集样片。
+> * **Phase 2–4 尚未开始编码**：`apps/admin-web`、Tailscale 投递与专题周、PipeWire HDMI 热插拔音频迁移、双槽 `last-good` 外部看门狗、5s 返回逃生热键、片尾分支/逻辑卡与粤语 PTT 伴看。
 
 ### 6.1 分阶段里程碑（硬件到手即启动，每周硬门禁）
 

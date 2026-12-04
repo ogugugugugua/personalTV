@@ -1,7 +1,8 @@
 # 「老豆私人内参台」工程实现规格书（Tech Implementation Spec）
 
 > **文档状态**：正式工程实现基线（**v1.0** —— 经 Gemini + ChatGPT 两轮底层对抗评审定稿）  
-> **配套文档**：产品逻辑与阶段路线见 [architecture-and-mvp.md](./architecture-and-mvp.md)；显示光学与老花眼人因红线见 [display-spec.md](./display-spec.md)；后台与迷你专题周规范见 [02-admin-console-spec.md](./02-admin-console-spec.md)。  
+> **当前实现状态（Phase 1 软件已闭环）**：Phase 1 全 4 切片代码与契约测试已落盘并通过 Mac 本地 `pnpm check`（8 测试文件 / 34 用例全绿）；N100 实体硬件装机与 Linux x64 运行验收待现场执行；`apps/admin-web`、PipeWire HDMI 路由、`evdev` 5 秒 Back 逃生键、双槽 `last-good` 外部看门狗与粤语 PTT 属于 Phase 2–4 后续开发。  
+> **配套文档**：总览与命令见 [README.md](../README.md)；产品逻辑与阶段路线见 [architecture-and-mvp.md](./architecture-and-mvp.md)；显示光学与老花眼人因红线见 [display-spec.md](./display-spec.md)；后台与迷你专题周规范见 [02-admin-console-spec.md](./02-admin-console-spec.md)。  
 > **目标受众**：单人开发者与所有参与编码的 AI Agent。本文档锁死进程拓扑、IPC 协议、Phase 1 五表 DDL、媒体交付格式、按键/音频硬件处理及自动化防写崩契约，**写代码时以此文档为直接技术合同**。
 
 ---
@@ -13,8 +14,8 @@
 
 | systemd 用户单元 | 启动触发方式 | 权威职责边界 |
 | :--- | :--- | :--- |
-| **`edge-daemon.service`** | 挂到用户 `default.target`（`linger` 保障登录前即拉起，不等待 Xorg/PipeWire/外网） | 独立 **Node 22** 运行时；独占 `better-sqlite3`（Electron 升级无须重编原生模块）；Unix Socket 控制面；批次原子导入；排期与手选所有权；5 秒 Back 逃生键（异步 `systemctl --user --no-block restart tv-kiosk.service`）；图形会话可用时的 PipeWire HDMI 路由；以及绑定回环端口经 **`Tailscale Serve`** 直供的 `/inbox` 收件口与 `Vite + React + Tailwind` 3-Tab 后台 PWA（见 [02-admin-console-spec.md](./02-admin-console-spec.md)）。 |
-| **`tv-kiosk.service`** | Openbox 会话脚本导入实际 `DISPLAY` / `XAUTHORITY` 并验证 X 可连接后，拉起 `tv-session.target`（`PartOf=tv-session.target`） | 极薄 **Electron** 壳；1080p 大屏 UI；单 `<video>` 播放器；`app://kiosk/media/<sha256>` 只读流式媒体读取；前端纯 TS 模态焦点状态机。 |
+| **`edge-daemon.service`** | 挂到用户 `default.target`（`linger` 保障登录前即拉起，不等待 Xorg/PipeWire/外网） | **Phase 1 已实现**：独立 **Node 22** 运行时、独占 `better-sqlite3`（Electron 升级无须重编原生模块）、Unix Socket 控制面（`control.sock`）与运维管理面（`admin.sock` + `edge-admin` CLI）、批次原子导入、卷挂点与标识卫士、排期与手选所有权。<br>**Phase 2–4 规划**：5 秒 Back 逃生键（异步 `systemctl --user --no-block restart tv-kiosk.service`）、图形会话可用时的 PipeWire HDMI 路由，以及绑定回环端口经 **`Tailscale Serve`** 直供的 `/inbox` 收件口与 `Vite + React + Tailwind` 3-Tab 后台 PWA（见 [02-admin-console-spec.md](./02-admin-console-spec.md)）。 |
+| **`tv-kiosk.service`** | `~/.xsession`（`kiosk-xsession.sh`）与 Openbox 会话脚本（`openbox-autostart.sh`）校验 X11、`1920x1080@60`、`-dpms` 后通过内核 `flock` 令牌锁串行导入 `DISPLAY`/`XAUTHORITY` 并执行 `systemctl --user restart --no-block tv-session.target`（`PartOf=tv-session.target`） | **Phase 1 已实现**：极薄 **Electron** 壳；1080p 暖暗色 4 动作大屏 UI；单 `<video>` 播放器（`PlayerAdapter` + RVFC 防黑闪揭幕）；`app://kiosk/media/<sha256>` 只读 Range 流式媒体读取；前端纯 TS 模态焦点状态机与 `1.5s` `OK` 屏障。 |
 
 ### 1.2 两条独立故障恢复线与安全隔离红线
 * **两条恢复指标分开验收**：
@@ -31,7 +32,7 @@
 ## 2. 控制面通信合同与本地媒体读取协议
 
 ### 2.1 Unix Stream Socket + 有长度上限的 NDJSON（仅 3 个方法 + 1 种推送）
-* **通信路径**：`$XDG_RUNTIME_DIR/laodou-tv/control.sock`（私有目录权限 `0700`），仅 Electron `main` 连接；`preload.cjs` 仅向 `renderer` 暴露列明的少量安全方法。
+* **通信路径**：`$XDG_RUNTIME_DIR/laodou-tv/control.sock`（私有目录权限 `0700`、Socket `0600`），仅 Electron `main` 连接；`preload.cjs` 仅向 `renderer` 暴露列明的少量安全方法。另有供运维 CLI（`edge-admin`）调用的私有 `$XDG_RUNTIME_DIR/laodou-tv/admin.sock`（提供 `authorize_source` / `import_batch` / `backup_db`）。
 * **连接策略**：每条消息做运行时 schema 校验（`packages/contracts`）；同一时刻只接受一个活跃 Kiosk 连接，新连接替换旧连接；Phase 1 每次状态变更直接推完整 `snapshot`（8–12 集目录极小，省掉增量补发与重放 bug）。
 
 | 方向 | 方法 / 消息 | 精确契约 |
@@ -156,10 +157,12 @@ CREATE TABLE app_state (
 ## 5. Mac 离线素材包规范与 N100 原子导入流水线
 
 ### 5.1 媒体卷目录布局与 `manifest.json` 合同
-媒体卷挂载在独立分区 `/srv/tv-media/`（应用启动与导入前须校验挂载点与预期卷标识，未挂载绝不写入根分区）：
+媒体卷挂载在独立分区 `/srv/tv-media/`（应用启动与导入前须校验 Linux 挂载点及预期 `.laodou-media-volume` 卷标识，未挂载或未绑定 `LAODOU_MEDIA_VOLUME_ID` 绝不写入根分区）：
 
 ```text
 /srv/tv-media/
+├── .laodou-media-volume            # {"volumeId":"laodou-n100-media-01"} 卷标识文件
+├── .staging/                       # 0700 edge-daemon 同盘临时核验区
 ├── incoming/
 │   └── launch-01/
 │       ├── manifest.json
@@ -196,12 +199,12 @@ CREATE TABLE app_state (
 *(约束：清单中严禁出现任意自由文件路径或外部 URL；所有统计值均取自最终交付 MP4。)*
 
 ### 5.2 Mac 端 `tools/media/prepare-media` 固定流水线
-1. **视频标准化**：仅接收已知逐行 SDR 素材（色彩标记有歧义即停机核对）；显式映射单视频 + 单对白音轨，保留原片烧录字幕，输出 `H.264 8-bit yuv420p`、BT.709、方形像素、`≤ 1920×1080`、保留合规源帧率且 `≤ 60fps`，封装加 `-movflags +faststart`。
-2. **两遍响度归一化**：两遍采用完全一致的音轨与立体声下混；Pass 1 `loudnorm` 取测量 JSON，Pass 2 传入 `measured_I / LRA / TP / thresh / offset`，目标 `I=-16`、`TP=-2`，输出 `AAC-LC 2ch 48kHz`；记录是否回退到 dynamic 模式，明显动态压缩素材标出人工抽听。
-3. **最终解码复测**：对产出 MP4 完整解码复测，`integratedLufs` 需落入 `-16 ± 1 LU`，**硬门槛 `True Peak ≤ -1.5 dBTP`**（AAC 编码后超峰则用更保守 TP 重跑并复测；静音或解码失败直接报错），全通过后计算 SHA-256 并写出 `manifest.json`。
+1. **视频标准化**：依赖 `ffmpeg` / `ffprobe` 及标准 `python3`（`fcntl` + `ctypes`，探测前预检）；仅接收已知逐行 SDR 素材（颜色标记缺失或有歧义默认拒收，仅在显式 `--assume-sdr-color bt709` 时放行）；显式映射单视频 + 单对白音轨，混源 SDR 执行精确 `colorspace=all=bt709` 像素转换，不放大偶数缩放到 `≤ 1920×1080`，超过 60fps 压回 60fps，输出 `H.264 8-bit yuv420p`（`1080p30` 及以下 Level `4.1`、`1080p60` Level `4.2`）、方形像素、加 `-movflags +faststart`。
+2. **两遍响度归一化**：两遍采用完全一致的音轨与立体声下混；Pass 1 `loudnorm` 取测量 JSON，Pass 2 传入 `measured_I / LRA / TP / thresh / offset`，目标 `I=-16`、起始 `TP=-2`（超峰按阶梯 `-2.5 / -3.0 / -3.5 dBTP` 重试），输出 `AAC-LC 2ch 48kHz`；记录是否回退到 dynamic 模式，明显动态压缩素材在 `stderr` 标出 `[REVIEW RECOMMENDED]` 人工抽听。
+3. **最终解码复测与防覆盖原子发布**：对产出 MP4 完整解码复测，`integratedLufs` 需落入 `-16 ± 1 LU`，**硬门槛 `True Peak ≤ -1.5 dBTP`**；永久排他锁 `.prepare-<batchId>.lock` 以 `O_RDONLY | O_CREAT | O_NOFOLLOW | O_NONBLOCK` + `S_ISREG` 持内核 `flock`；拒绝覆盖已存在的目标批次目录；在先清理 `.tmp-*` 临时目录后通过 `renamex_np`（macOS）/ `renameat2`（Linux）单次原子拒绝覆盖发布，并写出 `manifest.json`。
 
 ### 5.3 N100 端 `edge-admin import <batchId>` 原子发布
-* 将导入请求交由运行中的 `edge-daemon` 执行：验挂载卷 ➔ 验清单 schema 与 `sourceKey` 授权状态（仅 `offline_authorized`）➔ 校验普通文件、大小、SHA-256 与媒体编码参数；
+* 通过 CLI（`node apps/edge-daemon/dist/cli/edge-admin.js import <batchId>`，先通过 `authorize-source` 登记 `offline_authorized` 来源）将导入请求经 `admin.sock` 交由运行中的 `edge-daemon` 执行：验挂载卷与 `.laodou-media-volume` ➔ 验清单 schema 与 `sourceKey` 授权状态（仅 `offline_authorized`）➔ 校验普通文件、大小、SHA-256 与媒体编码参数；
 * 整批全部通过后，在**同一文件系统**原子改名发布至 `objects/<sha256>.mp4` 并 `fsync` 文件及目录 ➔ 最后在**单个短 SQLite 事务**内提交全批 `items`；
 * 任一文件损坏则整批不可见；同 `(sourceKey, externalKey)` 且同哈希重复导入幂等成功，同键不同内容报冲突拒绝覆盖。
 
@@ -226,39 +229,48 @@ CREATE TABLE app_state (
 ```text
 pnpm-workspace.yaml
 pnpm-lock.yaml
-package.json                       # 固定 Node 22 + pnpm，根目录 pnpm check 一键验收
+package.json                       # 固定 Node >=22 + pnpm，根目录 pnpm check 一键验收
 tsconfig.base.json
+tsconfig.tests.json
+vitest.config.ts
+scripts/
+└── check-deps.mjs                 # 依赖边界检查脚本（pnpm check:deps）
 
 apps/
-├── edge-daemon/                   # 独占 better-sqlite3，不装 Electron
-│   ├── src/{db,rpc,playout,import,platform}/
+├── edge-daemon/                   # [Phase 1 已实现] 独占 better-sqlite3，不装 Electron
+│   ├── src/{cli,db,import,platform,playout,rpc}/
 │   └── migrations/                # 唯一数据库迁移目录 (001_init.sql ...)
-├── tv-kiosk/                      # Electron 沙箱壳，不导入 Node/Debian 设备代码到 renderer
+├── tv-kiosk/                      # [Phase 1 已实现] Electron 沙箱壳，不导入 Node/Debian 代码到 renderer
+│   ├── scripts/build.mjs
 │   └── src/{main,preload,renderer}/
-└── admin-web/                     # Vite + React + Tailwind 3-Tab 后台静态产物（由 edge-daemon 托管）
+└── admin-web/                     # [Phase 2 规划，尚未创建] 3-Tab 后台静态产物
 
 packages/
-├── contracts/                     # RPC、snapshot、manifest 运行时 schema 与 TS 类型
-└── domain/                        # 纯 TS 状态机 reducer、营业夜、强意图统计（零 I/O）
+├── contracts/                     # [Phase 1 已实现] RPC、snapshot、manifest 运行时 schema 与 TS 类型
+└── domain/                        # [Phase 1 已实现] 纯 TS 状态机 reducer、营业夜、强意图统计（零 I/O）
 
 tools/
-└── media/                         # Mac 端 prepare-media 固定 FFmpeg 标准化脚本
+└── media/                         # [Phase 1 已实现] @laodou/prepare-media 离线 FFmpeg 标准化与打包工具
 
 tests/
-└── contracts/                     # 五条跨模块自动化契约测试与短 MP4 夹具
+└── contracts/                     # [Phase 1 已实现] 契约测试 1–5 + 切片 4 工具/部署回归与 Electron 驾驶夹具
 
-deploy/debian/
+deploy/debian/                     # [Phase 1 已实现] Debian 13 部署说明、systemd 用户单元与 Openbox 脚本
+├── README.md
 ├── systemd/user/                  # edge-daemon.service / tv-kiosk.service / tv-session.target
-└── session/                       # Openbox 会话启动脚本（导入 DISPLAY 后拉起 tv-session.target）
+└── session/                       # kiosk-xsession.sh / openbox-autostart.sh
 ```
 *依赖规则*：仅允许 `apps/*`、`tools/*` 依赖 `packages/*`，`domain` 可依赖 `contracts`；内部依赖用 `workspace:*`；`preload` 单独打包为 `preload.cjs`；Mac 本机 Node 构建原生模块供开发测试，Debian 交付物在 Linux x64 构建，严禁直接拷 Mac 的 `node_modules` 上机。
 
-### 7.2 建仓第 1 周必须先落地的 5 条自动化契约测试（Mac CI 无需真电视即可秒跑）
+### 7.2 自动化防写崩契约与当前验证结果（`pnpm check` 全绿：8 文件 / 34 用例）
 
-| 契约编号 | 测试载体 | 必须断言的硬结果 |
+| 契约 / 回归文件 | 测试载体 | 必须断言的硬结果与当前状态 |
 | :--- | :--- | :--- |
-| **契约 1：输入屏障与诚实统计** | 假时钟 + `packages/domain` 生产状态机 | 第 11s 聚焦分支、第 12s 超时续播、**第 13s 全新 `OK` 被 1.5s 屏障吞掉**，屏障结束后下次新按键生效；合成健康检查与自动轮播跑满 6 小时，强意图计数严格为 `0`。 |
-| **契约 2：RPC 断线与耐久幂等** | 真实 Unix Socket + 临时 SQLite | `select` 提交后丢弃 ACK 并重启 daemon，重发同一 `commandId` 仅产生一次选择；喂旧 `playbackId` 的 `ended` 事件，当前节目不动。 |
-| **契约 3：素材导入原子性** | 生产导入入口 + 小 MP4 夹具 | 损坏批次中任一文件，全批不可见；注入改名后、SQLite 提交前的崩溃，重跑只发布一次；同键不同内容报冲突。 |
-| **契约 4：真 Electron 媒体与恢复** | Mac Electron Runner + 短 MP4 | 通过正式 `app://kiosk/media/<sha256>` 加载并验证 Range 与临近片尾 seek；停掉 daemon 后仍能 seek 并继续播；重启 Kiosk 从刚落盘检查点续播同一节目。 |
-| **契约 5：兼容迁移与回滚门禁** | 磁盘旧库夹具 + 迁移脚本 | 从 v1 旧库夹具执行新迁移后，用旧版读写路径验继续看与选片不崩；遇不支持的更高 schema 版本明确报错退出。 |
+| **Contracts Schema** ([contracts.test.ts](../packages/contracts/src/contracts.test.ts)) | Vitest 单元测试 | **[7/7 通过]** 校验 RPC / manifest / snapshot 运行时 schema、边界值与 `MAX_NDJSON_LINE_BYTES + 1` 超长帧拒收。 |
+| **契约 1：输入屏障与诚实统计** ([contract-1](../tests/contracts/contract-1-barrier-and-telemetry.test.ts)) | 假时钟 + `packages/domain` 生产状态机 | **[10/10 通过]** 第 11s 聚焦分支、第 12s 超时续播、**第 13s 全新 `OK` 被 1.5s 屏障吞掉**，屏障结束后新按键生效；合成健康检查与自动轮播跑满 6 小时，强意图计数严格为 `0`。 |
+| **契约 2：RPC 断线与耐久幂等** ([contract-2](../tests/contracts/contract-2-rpc-idempotency.test.ts)) | 真实 Unix Socket + 临时 SQLite | **[3/3 通过]** `select` 提交后丢弃 ACK 并 `SIGKILL` daemon，重发同一 `commandId` 仅产生一次选择；喂旧 `playbackId` 的 `ended` 事件，当前节目不动。 |
+| **契约 3：素材导入原子性** ([contract-3](../tests/contracts/contract-3-atomic-import.test.ts)) | 生产导入入口 + 小 MP4 夹具 | **[2/2 通过]** 损坏批次中任一文件，全批不可见；注入改名后、SQLite 提交前的崩溃，重跑只发布一次；同键不同内容报冲突；`admin.sock` 授权/撤权/备份验证通过。 |
+| **契约 4：真 Electron 媒体与恢复** ([contract-4](../tests/contracts/contract-4-electron-media-and-recovery.test.ts)) | Mac Electron Runner + 短 MP4 | **[2/2 通过]** 通过正式 `app://kiosk/media/<sha256>` 加载并验证 Range 200/206/416/HEAD、RVFC 首帧揭幕与临近片尾 seek；停掉 daemon 后仍能 seek 并继续播；重启 Kiosk 从刚落盘检查点续播同一节目。 |
+| **契约 5：兼容迁移与回滚门禁** ([contract-5](../tests/contracts/contract-5-migrations-and-rollback.test.ts)) | 磁盘旧库夹具 + 迁移脚本 | **[2/2 通过]** 从 v1 旧库夹具执行新迁移后，用旧版读写路径验继续看与选片不崩；遇不支持的更高 schema 版本明确报错退出；在线备份隔离验证通过。 |
+| **切片 4：素材工具与 Debian 会话** ([slice-4](../tests/contracts/slice-4-prepare-media-and-deploy.test.ts)) | 真 FFmpeg + `bash -n` + 仿真 X11/Openbox/systemd | **[4/4 通过]** 混源 SDR 像素 BT.709 转换、`1080p60` Level 4.2、`-16 LUFS`/`True Peak` 复测、锁防截断/防符号链接、清理失败不漏锁、`renamex_np` 防空目录竞争及状态化 `systemctl restart` 会话交接回归（注：N100 实体硬件/真实 `systemd --user` 待真机现场验收）。 |
+| **Phase 1 日常边界场景** ([everyday](../tests/contracts/phase1-everyday-scenarios.test.ts)) | `edge-daemon` + `domain` + 双 CLI 子进程 | **[4/4 通过]** 空库冷启动与首批导入自动起播、`checkpoint` 越界钳位/暂停语义/`resume` vs `fromStart`/片尾环绕清进度、`prepare-media --plan` 多片 CLI 批次及 `edge-admin` 全链路与越界备份拒收。 |

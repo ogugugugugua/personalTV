@@ -1399,7 +1399,11 @@ fi`,
 const stateFile = ${JSON.stringify(sysStateFile)};
 const args = process.argv.slice(2);
 const readState = () => JSON.parse(fs.readFileSync(stateFile, 'utf8'));
-const writeState = (s) => fs.writeFileSync(stateFile, JSON.stringify(s));
+const writeState = (s) => {
+  const tmpFile = stateFile + '.' + process.pid + '.' + Math.random().toString(36).slice(2) + '.tmp';
+  fs.writeFileSync(tmpFile, JSON.stringify(s));
+  fs.renameSync(tmpFile, stateFile);
+};
 const state = readState();
 state.calls.push(args.join(' '));
 if (args.join(' ').includes('edge-daemon')) state.edgeDaemonTouched = true;

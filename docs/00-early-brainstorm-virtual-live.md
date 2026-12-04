@@ -9,7 +9,8 @@ ai_instruction: "This early brainstorm draft has been formally superseded and ab
 
 > [!IMPORTANT]
 > **归档提示（面向开发者与 AI Agent）**  
-> 本文档属于早期支线探讨记录，其中的有效机制**已完整融合并收敛至唯一正式架构文档 [architecture-and-mvp.md](./architecture-and-mvp.md)**。后续开发请直接以 `architecture-and-mvp.md` 与 [display-spec.md](./display-spec.md) 为准。
+> 本文档属于早期支线探讨记录（下方原文完整保留），其中的有效机制**已完整融合并收敛至唯一正式架构文档 [architecture-and-mvp.md](./architecture-and-mvp.md)**。  
+> 当前开发与项目状态总览请见 [根目录 README](../README.md)，正式四份基线规格为 [architecture-and-mvp.md](./architecture-and-mvp.md)、[tech-implementation-spec.md](./tech-implementation-spec.md)、[display-spec.md](./display-spec.md) 与 [02-admin-console-spec.md](./02-admin-console-spec.md)。
 
 ---
 
