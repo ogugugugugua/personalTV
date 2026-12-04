@@ -67,9 +67,9 @@ Phase 1 离线 SDR 素材转码与 `manifest.json` 打包工具（实现于 [pre
 
 ## 3. 核心工程护栏与当前覆盖
 
-* **严格视频标准**：拒收 HDR、10-bit 与隔行扫描素材；颜色标记缺失/歧义时默认拒收（仅当人工确认并传入 `--assume-sdr-color bt709` 时按 BT.709 处理）；混源 SDR 自动执行精确 `colorspace=all=bt709` 像素转换、非 1:1 像素宽高比归一化、不放大偶数缩放至 `≤ 1920×1080`、超过 60fps 时压回 60fps，并按分辨率帧率计算 H.264 Level（`≤1080p30` 用 `4.1`，`1080p60` 用 `4.2`）加 `-movflags +faststart`。
+* **严格视频标准**：拒收 HDR、10-bit 与隔行扫描素材；颜色标记缺失/歧义时默认拒收（仅当人工确认并传入 `--assume-sdr-color bt709` 时按 BT.709 处理）；对于容器标为 `field_order === 'unknown'` 但解码抽帧确认为逐行（`interlaced_frame === 0`）的流按逐行 SDR 放行；混源 SDR 自动执行精确 `colorspace=all=bt709` 像素转换、非 1:1 像素宽高比归一化、不放大偶数缩放至 `≤ 1920×1080`、超过 60fps 时压回 60fps，并按分辨率帧率计算 H.264 Level（`≤1080p30` 用 `4.1`，`1080p60` 用 `4.2`）加 `-movflags +faststart`。
 * **双遍响度与解码复测**：Pass 1 测量 ➔ Pass 2 统一输出 `AAC-LC 2ch 48kHz` ➔ 完整解码复测确认 `-16 ± 1 LUFS` 且 **`True Peak ≤ -1.5 dBTP`**；若编码后超峰则按阶梯 `[-2, -2.5, -3, -3.5] dBTP` 自动重试，静音或超阈值直接拒收。
 * **防破坏与原子发布**：
   * 永久不可变锁节点 `.prepare-<batchId>.lock` 以 `O_RDONLY | O_CREAT | O_NOFOLLOW | O_NONBLOCK` + `S_ISREG` 获取内核 `flock`，拒绝符号链接、目录与 FIFO 且永不截断；
   * 拒绝覆盖已存在的目标批次目录；先清理临时目录 `.tmp-*`，再用系统调用 `renamex_np(..., RENAME_EXCL)`（macOS）或 `renameat2(..., RENAME_NOREPLACE)`（Linux）完成单次原子发布（`fsync` 失败时回撤阶段目录）。
-* **自动化测试**：已由 [slice-4-prepare-media-and-deploy.test.ts](../../tests/contracts/slice-4-prepare-media-and-deploy.test.ts) 通过真实 `ffmpeg`/`ffprobe`、符号链接/FIFO/并发争抢、`EBUSY` 清理抛错与空目录 TOCTOU 回归验证（`pnpm check` 全绿）。
+* **自动化测试**：已由 [slice-4-prepare-media-and-deploy.test.ts](../../tests/contracts/slice-4-prepare-media-and-deploy.test.ts) 与 [phase1-everyday-scenarios.test.ts](../../tests/contracts/phase1-everyday-scenarios.test.ts) 通过真实 `ffmpeg`/`ffprobe`、符号链接/FIFO/并发争抢、`--plan` 多片 CLI 批次、`EBUSY` 清理抛错与空目录 TOCTOU 回归验证（`pnpm check` 全绿），并由 [verify-real-media.mjs](../../scripts/verify-real-media.mjs) 配合 `pnpm verify:real-media` 完成真实广电样片转码实测。

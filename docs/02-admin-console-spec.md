@@ -1,7 +1,7 @@
 # 「老豆私人内参台」后台管理系统、迷你专题周与外源投递设计规范
 
 > **文档状态**：正式配套规格基线（**v1.0，严格对齐 v3.0 五大底层公理**）  
-> **当前实现状态**：**Phase 2 切片 2.1–2.4（Migration 002 与专题/配置/收件箱持久化、回环 HTTP API 统一 Bearer 认证、外源 MP4 断点投递 + FFmpeg/响度复核 + 专题发布预检、`apps/admin-web` 3-Tab 响应式 PWA 与同源静态托管）已落盘本地并通过 Mac 回环验证（`pnpm check` 12 文件 / 49 用例，另附 `pnpm verify:real-media` 全量 5 条真实广电样片实测）**；切片 2.5（大屏片架「今晚专题」直入卡）及 **`Tailscale Serve` 可信代理身份联调**仍待后续开发与联调。Phase 1 已落地本机 `admin.sock` + `edge-admin` CLI（`authorize-source` / `import` / `backup`）及契约 5 的 SQLite `last-good` 兼容验证门禁，详见 [README.md](../README.md)。  
+> **当前实现状态**：**Phase 2 切片 2.1–2.5（Migration 002 与专题/配置/收件箱持久化、回环 HTTP API 统一 Bearer 认证、外源 MP4 断点投递 + FFmpeg/响度复核 + 专题发布预检、`apps/admin-web` 3-Tab 响应式 PWA 与同源静态托管、以及电视端「今晚专题」直入卡/`3+1+1+1` 动态配额/坏集留号兜底）已全部实现并通过 Mac 本地验证（`pnpm check` 13 文件 / 52 用例，另附 `pnpm verify:real-media` 全量 5 条真实广电样片实测）**；**`Tailscale Serve` 可信代理身份联调**与 N100 家庭真机 5 项验收仍待实机阶段完成。Phase 1 已落地本机 `admin.sock` + `edge-admin` CLI（`authorize-source` / `import` / `backup`）及契约 5 的 SQLite `last-good` 兼容验证门禁，详见 [README.md](../README.md)。  
 > **上游权威基线**：本规范与 [architecture-and-mvp.md](./architecture-and-mvp.md)（v3.0）、[display-spec.md](./display-spec.md) 及 [tech-implementation-spec.md](./tech-implementation-spec.md)（工程实现规格 v1.0）共同构成项目开发唯一权威依据（Single Source of Truth）。  
 > **适用范围**：定义异地单人管理员（白天 iPhone 碎片化轻操 + 晚上电脑深度编排）使用的编审工作台、**迷你专题周（Mini-Series）**全生命周期、**电脑经 Tailscale 外源 MP4 + manifest 投递通道**，以及不破坏 `last-good` 回滚的最小增量数据库与运维防呆合同。
 
@@ -204,3 +204,9 @@ CREATE TABLE IF NOT EXISTS campaign_soft_slot_claims (
 | **Phase 2**<br>*(过物理退路与自愈门禁后)* | • 内嵌 `Vite + React + Tailwind` 极简 3-Tab 静态工作台（`Tailscale Serve` 私网直连）；<br>• 新手保护期审片流、结构化 Feature Flags 开关（三态展示 + Diff + 回滚）、月度账单熔断；<br>• **前置上线：电脑经 Tailscale 投递外源 `MP4 + manifest` 断点续传与原子入库通道**；<br>• **上线首套 3 集「迷你专题周」**（新增 2 张 SQLite 表、首屏「今晚专题」直入卡、旧集常驻、撤下、断网按日历发行）。 | 拿同一套 3 集专题打穿 5 项实测：<br>1. 父亲按一次 `↑` 即可看见并 0 秒直入当晚正片；<br>2. 缺席一晚回来，次晚仍能明白选到第 1/2/3 集；<br>3. 电脑投递外源 MP4 故意断网续传后校验哈希、响度达标并原子入库；<br>4. 子女在 **20 分钟内**从已授权可播片库编排发布整套专题；<br>5. 拿迁移后的同一份 SQLite 库实测 `last-good` 旧版启动、播放、收件与清理全过。 |
 | **Phase 3** | • 上线片尾已发行下集钩子（「接住睇第 2 集」，严守手选 + 25m 窗 + 无初始焦点）；<br>• 上线 `↓` 侧边栏/暂停胶囊可选 15 秒粤语前情（「上集讲到边？」）；<br>• 上线真实目标渲染器 1080p 截图预览（叠 6% 安全区参考线）。 | 实测跳过一晚、手选长片超出 25 分钟交互窗、片尾第 13 秒迟到按 `OK` 防穿层、单集损坏保留集号显式报错、重启不丢状态。 |
 | **Phase 4+**<br>*(按需演进)* | • 征得爸妈同意后，开启 **1 套专题「19:30–21:00 被动轮播软档期」家庭试播（方案 B，电视端独立可关）**；<br>• 按需开启可选 AI 编辑建议卡（人工审批发布）；<br>• 若电脑备料持续成瓶颈，按需扩展无状态云端转码投递工兵。 | 软档期绝不打断手选/暂停/问答/片尾页、单夜重启不补播、自动起播完播记 `unknown`、电视端关闭开关后永久生效不回弹。 |
+
+### 7.1 当前软件交付边界（已实现 vs 待联调 / 待实现）
+
+* **Phase 2 已实现软件闭环（切片 2.1–2.5，Mac 本地全绿）**：Migration 002、`Phase2Repository`、回环 Bearer HTTP API、外源 MP4 分块断点投递与响度复测、`apps/admin-web` 3-Tab 响应式 PWA 同源静态托管，以及大屏「今晚专题」直入卡 / `3+1+1+1` 动态配额 / 已打开片架防强刷 / 坏集留号占位兜底。
+* **Phase 2 待实机联调与运维补强**：`Tailscale Serve` 可信代理身份透传联调、双轨健康告警（外部探针报设备失联 vs 本机报异常）、每周异地极简 JSON 清单备份包，以及 N100 家庭真机 5 项放行实测。
+* **Phase 3–4 待实现**：片尾已发行下集钩子（「接住睇第 2 集」）、可选 15s 粤语前情、1080p 真实渲染截图预览、月度 API 预算运行时账本硬熔断、子领域毕业复核与 AI 策略建议审批交互，以及 Phase 4 方案 B 软档期（`campaign_soft_slot_claims`）。

@@ -1,7 +1,7 @@
 # 「老豆私人内参台」工程实现规格书（Tech Implementation Spec）
 
 > **文档状态**：正式工程实现基线（**v1.0** —— 经 Gemini + ChatGPT 两轮底层对抗评审定稿）  
-> **当前实现状态（Phase 1 闭环 + Phase 2 切片 2.1–2.4 本地已实现）**：Phase 1 全 4 切片及 Phase 2 切片 2.1（Migration 002 与专题排期持久化）/ 2.2（回环 HTTP API 统一 Bearer 认证）/ 2.3（外源 MP4 断点投递、`ffprobe` + 响度复核入库与专题发布预检）/ 2.4（`apps/admin-web` 3-Tab 响应式 PWA 与同源静态托管）已落盘并通过 Mac 本地 `pnpm check`（12 测试文件 / 49 用例全绿，含 1 条 `raw/xinwen-lianbo/` 本地样片条件回归；另通过 `pnpm verify:real-media` 全量 5 条真实样片端到端实测）；N100 实体硬件装机、Linux x64 运行验收、切片 2.5 大屏专题卡与 `Tailscale Serve` 可信代理身份联调待后续执行；PipeWire HDMI 路由、`evdev` 5 秒 Back 逃生键、双槽 `last-good` 外部看门狗与粤语 PTT 属于 Phase 3–4 后续开发。  
+> **当前实现状态（Phase 1 闭环 + Phase 2 切片 2.1–2.5 软件已实现）**：Phase 1 全 4 切片及 Phase 2 切片 2.1（Migration 002 与专题排期持久化）/ 2.2（回环 HTTP API 统一 Bearer 认证）/ 2.3（外源 MP4 断点投递、`ffprobe` + 响度复核入库与专题发布预检）/ 2.4（`apps/admin-web` 3-Tab 响应式 PWA 与同源静态托管）/ 2.5（大屏「今晚专题」直入卡、`3+1+1+1` 动态配额、已打开片架防强刷与坏集留号兜底）已落盘并通过 Mac 本地 `pnpm check`（13 测试文件 / 52 用例全绿，含 1 条 `raw/xinwen-lianbo/` 本地样片条件回归；另通过 `pnpm verify:real-media` 全量 5 条真实样片端到端实测）；N100 实体硬件装机、Linux x64 运行验收与 `Tailscale Serve` 可信代理身份联调待后续执行；PipeWire HDMI 路由、`evdev` 5 秒 Back 逃生键、双槽 `last-good` 外部看门狗与粤语 PTT 属于 Phase 3–4 后续开发。  
 > **配套文档**：总览与命令见 [README.md](../README.md)；产品逻辑与阶段路线见 [architecture-and-mvp.md](./architecture-and-mvp.md)；显示光学与老花眼人因红线见 [display-spec.md](./display-spec.md)；后台与迷你专题周规范见 [02-admin-console-spec.md](./02-admin-console-spec.md)。  
 > **目标受众**：单人开发者与所有参与编码的 AI Agent。本文档锁死进程拓扑、IPC 协议、Phase 1 五表 DDL、媒体交付格式、按键/音频硬件处理及自动化防写崩契约，**写代码时以此文档为直接技术合同**。
 
@@ -234,26 +234,27 @@ tsconfig.base.json
 tsconfig.tests.json
 vitest.config.ts
 scripts/
-└── check-deps.mjs                 # 依赖边界检查脚本（pnpm check:deps）
+├── check-deps.mjs                 # 依赖边界检查脚本（pnpm check:deps）
+└── verify-real-media.mjs          # raw/xinwen-lianbo/ 真实广电样片 E2E 实测脚本
 
 apps/
-├── edge-daemon/                   # [Phase 1 已实现] 独占 better-sqlite3，不装 Electron
-│   ├── src/{cli,db,import,platform,playout,rpc}/
-│   └── migrations/                # 唯一数据库迁移目录 (001_init.sql ...)
-├── tv-kiosk/                      # [Phase 1 已实现] Electron 沙箱壳，不导入 Node/Debian 代码到 renderer
+├── edge-daemon/                   # [Phase 1 + Phase 2 已实现] 独占 better-sqlite3，不装 Electron
+│   ├── src/{cli,db,http,import,platform,playout,rpc}/
+│   └── migrations/                # 数据库迁移目录 (001_init.sql, 002_phase2_admin_and_campaigns.sql)
+├── tv-kiosk/                      # [Phase 1 + Phase 2 已实现] Electron 沙箱壳，不导入 Node/Debian 代码到 renderer
 │   ├── scripts/build.mjs
 │   └── src/{main,preload,renderer}/
 └── admin-web/                     # [Phase 2.4 已实现] 3-Tab 后台响应式 PWA 静态产物
 
 packages/
-├── contracts/                     # [Phase 1 已实现] RPC、snapshot、manifest 运行时 schema 与 TS 类型
-└── domain/                        # [Phase 1 已实现] 纯 TS 状态机 reducer、营业夜、强意图统计（零 I/O）
+├── contracts/                     # [Phase 1 + Phase 2 已实现] RPC、snapshot、manifest 与 Phase 2 运行时 schema/TS 类型
+└── domain/                        # [Phase 1 + Phase 2 已实现] 纯 TS 状态机 reducer、营业夜、强意图统计、专题日历（零 I/O）
 
 tools/
 └── media/                         # [Phase 1 已实现] @laodou/prepare-media 离线 FFmpeg 标准化与打包工具
 
 tests/
-└── contracts/                     # [Phase 1 已实现] 契约测试 1–5 + 切片 4 工具/部署回归与 Electron 驾驶夹具
+└── contracts/                     # [Phase 1 + Phase 2 已实现] 契约 1–5、日常边界、切片 4 部署及 Phase 2.1–2.5 全链路测试
 
 deploy/debian/                     # [Phase 1 已实现] Debian 13 部署说明、systemd 用户单元与 Openbox 脚本
 ├── README.md
@@ -262,7 +263,7 @@ deploy/debian/                     # [Phase 1 已实现] Debian 13 部署说明�
 ```
 *依赖规则*：仅允许 `apps/*`、`tools/*` 依赖 `packages/*`，`domain` 可依赖 `contracts`；内部依赖用 `workspace:*`；`preload` 单独打包为 `preload.cjs`；Mac 本机 Node 构建原生模块供开发测试，Debian 交付物在 Linux x64 构建，严禁直接拷 Mac 的 `node_modules` 上机。
 
-### 7.2 自动化防写崩契约与当前验证结果（`pnpm check` 全绿：12 文件 / 49 用例，含 1 条本地 `raw/` 条件回归）
+### 7.2 自动化防写崩契约与当前验证结果（`pnpm check` 全绿：13 文件 / 52 用例，含 1 条本地 `raw/` 条件回归）
 
 | 契约 / 回归文件 | 测试载体 | 必须断言的硬结果与当前状态 |
 | :--- | :--- | :--- |
@@ -278,3 +279,4 @@ deploy/debian/                     # [Phase 1 已实现] Debian 13 部署说明�
 | **Phase 2.2：回环后台 API 与 Bearer 认证** ([phase2-http](../tests/contracts/phase2-admin-http-api-and-auth.test.ts)) | `127.0.0.1` HTTP + `startEdgeDaemon` | **[3/3 通过]** 仅允许回环绑定且强制有效 Bearer（无 Bearer、伪造 `Tailscale-User-Login` 或非法 `Host` 均拒绝）、全接口 CRUD 与 `400/401/403/405/409/413/415` 防御（`Tailscale Serve` 身份透传留作可信代理单独联调项）。 |
 | **Phase 2.3：外源断点投递与专题预检** ([phase2-delivery](../tests/contracts/phase2-delivery-and-preflight.test.ts)) | 真 FFmpeg + `127.0.0.1` HTTP + `DeliveryIngestor` | **[5/5 通过]** 外源 MP4 分块断点续传（含错位 409 `expectedOffset`）、SHA-256/`ffprobe`/响度（`-16 LUFS`/`<= -1.5 dBTP`）核验、85% 容量红线 507 拒收、原子入库并回链收件箱、专题发布前预检，以及 `raw/xinwen-lianbo/` 5 秒真实样片回归（无目录时自动跳过该条）。 |
 | **Phase 2.4：3-Tab 后台 PWA 与同源托管** ([phase2-web](../tests/contracts/phase2-admin-web-pwa.test.ts)) | `127.0.0.1` 静态托管 + `AdminApiClient` | **[2/2 通过]** 同源托管 `apps/admin-web/dist`（严格 CSP / 防路径穿越 / API 保持 401 Bearer 边界）、三态插件矩阵与 `AdminApiClient` 全量 3-Tab 链路实测。 |
+| **Phase 2.5：大屏专题卡与动态配额** ([phase2-kiosk-campaign](../tests/contracts/phase2-kiosk-campaign-shelf.test.ts)) | `domain` 状态机 + `startEdgeDaemon` + `control.sock` | **[3/3 通过]** 「今晚专题」不抢初始焦点且 `19:30` 不强刷已打开片架、坏集/未上线集保留集号不自动顶替下集，以及 `control.sock` 实时推送 `3+1+1+1` / `3+2+1+0` 配额与配置回滚。 |

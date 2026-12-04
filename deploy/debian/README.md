@@ -1,4 +1,4 @@
-# Debian 13 (N100) 部署说明（Phase 1）
+# Debian 13 (N100) 部署说明（Phase 1 + Phase 2）
 
 目标主机运行单登录图形用户 `kiosk` + 双独立 `systemd --user` 单元，实现与 X11 解耦的持久化后台服务以及崩溃后热恢复的前端播放壳。
 
@@ -61,6 +61,10 @@ chmod +x ~/.xsession ~/.config/openbox/autostart
 cat > ~/.config/laodou-tv/env << 'EOF'
 LAODOU_MEDIA_VOLUME_ID=laodou-n100-media-01
 # 若自动选择首个 HDMI* 口不符需求，可显式指定，例如 LAODOU_HDMI_OUTPUT=HDMI-1
+# Phase 2 可选：启用回环管理 HTTP 与同源 3-Tab PWA（未联调 Tailscale Serve 可信代理前强制使用 Bearer）
+# LAODOU_ADMIN_HTTP_PORT=8787
+# LAODOU_ADMIN_TOKEN=请替换为高强度随机令牌
+# LAODOU_ADMIN_WEB_DIR=/opt/laodou-tv/apps/admin-web/dist
 EOF
 
 systemctl --user daemon-reload
@@ -105,4 +109,5 @@ node /opt/laodou-tv/apps/edge-daemon/dist/cli/edge-admin.js backup /var/lib/laod
 * **仍待 Debian 13 + N100 真机现场验收**：
   * N100 BIOS 来电自启、`kiosk` 自动登录 Xorg/Openbox、`loginctl enable-linger` 独立拉起 `edge-daemon`；
   * `/srv/tv-media` 独立分区真实挂载校验、真实 `1920x1080@60Hz` 点对点与 MStar 电视画面过扫描实测；
-  * 真实 Electron 进程崩溃后 `≤ 1.5s` 重启续播实测，以及 `1080p60` 羽球样片 1 小时 VA-API 硬解实测。
+  * 真实 Electron 进程崩溃后 `≤ 1.5s` 重启续播实测，以及 `1080p60` 羽球样片 1 小时 VA-API 硬解实测；
+  * Phase 2 联调：`Tailscale Serve` 可信代理身份边界校验、电脑经私网投递 3 集专题 MP4 与客厅大屏「今晚专题」直入 5 项真机验收。

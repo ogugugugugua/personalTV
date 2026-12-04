@@ -864,6 +864,7 @@ export class AdminHttpServer {
         parsed.data.expectedRevision,
         now,
       );
+      this.playoutService?.notifyCatalogUpdated();
       return { statusCode: 201, data: { revision } };
     }
 
@@ -883,6 +884,7 @@ export class AdminHttpServer {
         parsed.data.expectedRevision,
         now,
       );
+      this.playoutService?.notifyCatalogUpdated();
       return { statusCode: 201, data: { revision } };
     }
 
@@ -990,6 +992,7 @@ export class AdminHttpServer {
               revision,
               parsed.data.expectedEditVersion,
             );
+      this.playoutService?.notifyCatalogUpdated();
       return { statusCode: 200, data: { campaign } };
     }
 

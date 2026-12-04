@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  NightIdSchema,
   NonEmptyIdSchema,
   NonNegativeIntSchema,
   PlayIntentSchema,
@@ -61,6 +62,52 @@ export const CurrentPlaybackSnapshotSchema = z
   .strict();
 export type CurrentPlaybackSnapshot = z.infer<typeof CurrentPlaybackSnapshotSchema>;
 
+export const SnapshotShelfQuotaSchema = z
+  .object({
+    familiarSlots: NonNegativeIntSchema,
+    bridgeSlots: NonNegativeIntSchema,
+    noveltySlots: NonNegativeIntSchema,
+    campaignSlots: NonNegativeIntSchema,
+  })
+  .strict();
+export type SnapshotShelfQuota = z.infer<typeof SnapshotShelfQuotaSchema>;
+
+export const SnapshotCampaignEpisodeStatusSchema = z.enum([
+  'available',
+  'unavailable',
+  'upcoming',
+]);
+export type SnapshotCampaignEpisodeStatus = z.infer<
+  typeof SnapshotCampaignEpisodeStatusSchema
+>;
+
+export const SnapshotCampaignEpisodeSchema = z
+  .object({
+    episodeNo: PositiveIntSchema,
+    itemId: NonEmptyIdSchema.nullable(),
+    shortTitle: z.string().min(1).max(200),
+    questionText: z.string().min(1).max(200),
+    releaseNightId: NightIdSchema,
+    status: SnapshotCampaignEpisodeStatusSchema,
+  })
+  .strict();
+export type SnapshotCampaignEpisode = z.infer<typeof SnapshotCampaignEpisodeSchema>;
+
+export const SnapshotCampaignShelfSchema = z
+  .object({
+    campaignId: NonEmptyIdSchema,
+    revision: PositiveIntSchema,
+    title: z.string().min(1).max(200),
+    firstNightId: NightIdSchema,
+    inCatchUpWindow: z.boolean(),
+    catchUpEndsNightId: NightIdSchema,
+    shelfQuota: SnapshotShelfQuotaSchema,
+    tonightEpisode: SnapshotCampaignEpisodeSchema,
+    episodes: z.array(SnapshotCampaignEpisodeSchema).min(1).max(5),
+  })
+  .strict();
+export type SnapshotCampaignShelf = z.infer<typeof SnapshotCampaignShelfSchema>;
+
 export const SnapshotPayloadSchema = z
   .object({
     protocolVersion: z.literal(PROTOCOL_VERSION),
@@ -70,6 +117,8 @@ export const SnapshotPayloadSchema = z
     catalog: z.array(CatalogItemSnapshotSchema),
     continueWatching: ContinueWatchingEntrySchema.nullable(),
     playback: CurrentPlaybackSnapshotSchema.nullable(),
+    shelfQuota: SnapshotShelfQuotaSchema.optional(),
+    campaignShelf: SnapshotCampaignShelfSchema.nullable().optional(),
   })
   .strict();
 export type SnapshotPayload = z.infer<typeof SnapshotPayloadSchema>;

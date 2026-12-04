@@ -44,10 +44,14 @@
       <div id="shelf-backdrop" class="shelf-backdrop is-hidden">
         <section id="shelf-modal" class="shelf-modal" role="dialog" aria-label="选集与续播">
           <header class="shelf-header">
-            <h1 class="shelf-heading">老豆今天看哪一集</h1>
+            <div class="shelf-header-row">
+              <h1 class="shelf-heading">老豆今天看哪一集</h1>
+              <p id="shelf-quota-label" class="shelf-quota-label"></p>
+            </div>
             <p class="shelf-subheading">上下选择 · 按确定键开始播放 · 按返回键回到节目</p>
           </header>
           <ul id="shelf-list" class="shelf-list"></ul>
+          <p id="shelf-notice" class="shelf-notice is-hidden" aria-live="polite"></p>
         </section>
       </div>
     </main>

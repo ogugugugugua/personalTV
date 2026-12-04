@@ -4,7 +4,10 @@ import {
   type CatalogItemSnapshot,
   type ContinueWatchingEntry,
   type CurrentPlaybackSnapshot,
+  type SnapshotCampaignEpisode,
+  type SnapshotCampaignShelf,
   type SnapshotPayload,
+  type SnapshotShelfQuota,
   type StartMode,
 } from '@laodou/contracts';
 import type { TelemetryEventInput } from './honest-telemetry.js';
@@ -14,6 +17,30 @@ export const AUTO_ADVANCE_OK_BARRIER_MS = 1_500 as const;
 export const BACK_LONG_PRESS_MS = 5_000 as const;
 export const REWIND_SEGMENT_DELTA_MS = -15_000 as const;
 export const CONTINUE_WATCHING_FOCUS_ID = 'continue_watching' as const;
+export const CAMPAIGN_TONIGHT_FOCUS_ID = 'campaign_tonight' as const;
+export const CAMPAIGN_EPISODE_FOCUS_PREFIX = 'campaign_ep:' as const;
+
+const DEFAULT_SHELF_QUOTA: SnapshotShelfQuota = {
+  familiarSlots: 3,
+  bridgeSlots: 2,
+  noveltySlots: 1,
+  campaignSlots: 0,
+};
+
+export function campaignEpisodeFocusId(episodeNo: number): string {
+  return `${CAMPAIGN_EPISODE_FOCUS_PREFIX}${episodeNo}`;
+}
+
+export function parseCampaignEpisodeFocusNo(focusId: string | null): number | null {
+  if (!focusId || !focusId.startsWith(CAMPAIGN_EPISODE_FOCUS_PREFIX)) {
+    return null;
+  }
+  const raw = focusId.slice(CAMPAIGN_EPISODE_FOCUS_PREFIX.length);
+  if (!/^[1-9]\d*$/.test(raw)) {
+    return null;
+  }
+  return Number(raw);
+}
 
 export type RemoteKey = 'UP' | 'DOWN' | 'LEFT' | 'RIGHT' | 'OK' | 'BACK';
 
@@ -70,6 +97,10 @@ export interface KioskState {
   catalog: readonly CatalogItemSnapshot[];
   continueWatching: ContinueWatchingEntry | null;
   playback: CurrentPlaybackSnapshot | null;
+  shelfQuota: SnapshotShelfQuota;
+  campaignShelf: SnapshotCampaignShelf | null;
+  shelfFrozenCampaignShelf: SnapshotCampaignShelf | null;
+  shelfNotice: string | null;
   endedPlaybackId: string | null;
   pendingSelect: PendingSelectState | null;
   shelfFocusId: string | null;
@@ -187,6 +218,10 @@ export function createInitialKioskState(): KioskState {
     catalog: [],
     continueWatching: null,
     playback: null,
+    shelfQuota: DEFAULT_SHELF_QUOTA,
+    campaignShelf: null,
+    shelfFrozenCampaignShelf: null,
+    shelfNotice: null,
     endedPlaybackId: null,
     pendingSelect: null,
     shelfFocusId: null,
@@ -203,28 +238,66 @@ export function createInitialKioskState(): KioskState {
 export function getShelfFocusOrder(
   catalog: readonly CatalogItemSnapshot[],
   continueWatching: ContinueWatchingEntry | null,
+  campaignShelf: SnapshotCampaignShelf | null = null,
 ): string[] {
   const ids: string[] = [];
   if (continueWatching !== null) {
     ids.push(CONTINUE_WATCHING_FOCUS_ID);
   }
-  for (const item of catalog) {
+  if (campaignShelf !== null) {
+    ids.push(CAMPAIGN_TONIGHT_FOCUS_ID);
+  }
+
+  const campaignItemIds = new Set<string>();
+  if (campaignShelf !== null) {
+    for (const ep of campaignShelf.episodes) {
+      if (ep.itemId !== null) {
+        campaignItemIds.add(ep.itemId);
+      }
+    }
+  }
+  const nonCampaignItems =
+    campaignShelf !== null
+      ? catalog.filter((item) => !campaignItemIds.has(item.itemId))
+      : catalog;
+  const catalogItemsToShow = nonCampaignItems.length > 0 ? nonCampaignItems : catalog;
+
+  for (const item of catalogItemsToShow) {
     ids.push(item.itemId);
   }
+
+  if (campaignShelf !== null) {
+    const otherEpisodes = [...campaignShelf.episodes]
+      .filter((ep) => ep.episodeNo !== campaignShelf.tonightEpisode.episodeNo)
+      .sort((a, b) => a.episodeNo - b.episodeNo);
+    for (const ep of otherEpisodes) {
+      ids.push(campaignEpisodeFocusId(ep.episodeNo));
+    }
+  }
+
   return ids;
+}
+
+function isCampaignFocusId(focusId: string): boolean {
+  return focusId === CAMPAIGN_TONIGHT_FOCUS_ID || parseCampaignEpisodeFocusNo(focusId) !== null;
 }
 
 function reconcileShelfFocusId(
   currentFocusId: string | null,
   catalog: readonly CatalogItemSnapshot[],
   continueWatching: ContinueWatchingEntry | null,
+  campaignShelf: SnapshotCampaignShelf | null = null,
 ): string | null {
-  const order = getShelfFocusOrder(catalog, continueWatching);
+  const order = getShelfFocusOrder(catalog, continueWatching, campaignShelf);
   if (order.length === 0) return null;
   if (currentFocusId !== null && order.includes(currentFocusId)) {
     return currentFocusId;
   }
-  return order[0] ?? null;
+  if (order.includes(CONTINUE_WATCHING_FOCUS_ID)) {
+    return CONTINUE_WATCHING_FOCUS_ID;
+  }
+  const firstRegularItem = order.find((id) => !isCampaignFocusId(id));
+  return firstRegularItem ?? order[0] ?? null;
 }
 
 function makeTelemetry(base: {
@@ -276,8 +349,9 @@ function stepShelfFocus(
   key: 'UP' | 'DOWN',
   catalog: readonly CatalogItemSnapshot[],
   continueWatching: ContinueWatchingEntry | null,
+  campaignShelf: SnapshotCampaignShelf | null = null,
 ): string | null {
-  const order = getShelfFocusOrder(catalog, continueWatching);
+  const order = getShelfFocusOrder(catalog, continueWatching, campaignShelf);
   if (order.length === 0) return null;
   const currentIdx = currentFocusId !== null ? order.indexOf(currentFocusId) : -1;
   const step = key === 'DOWN' ? 1 : -1;
@@ -306,14 +380,32 @@ function stepBranchFocus(
   return branches[nextIdx]!.role;
 }
 
+function resolveCampaignEpisodeByFocusId(
+  focusId: string | null,
+  campaignShelf: SnapshotCampaignShelf | null,
+): SnapshotCampaignEpisode | null {
+  if (focusId === null || campaignShelf === null) return null;
+  if (focusId === CAMPAIGN_TONIGHT_FOCUS_ID) {
+    return campaignShelf.tonightEpisode;
+  }
+  const epNo = parseCampaignEpisodeFocusNo(focusId);
+  if (epNo === null) return null;
+  return campaignShelf.episodes.find((ep) => ep.episodeNo === epNo) ?? null;
+}
+
 function resolveShelfItemId(
   focusId: string | null,
   catalog: readonly CatalogItemSnapshot[],
   continueWatching: ContinueWatchingEntry | null,
+  campaignShelf: SnapshotCampaignShelf | null = null,
 ): string | null {
   if (focusId === null) return null;
   if (focusId === CONTINUE_WATCHING_FOCUS_ID) {
     return continueWatching?.itemId ?? null;
+  }
+  const campaignEpisode = resolveCampaignEpisodeByFocusId(focusId, campaignShelf);
+  if (campaignEpisode !== null) {
+    return campaignEpisode.status === 'available' ? campaignEpisode.itemId : null;
   }
   return catalog.find((item) => item.itemId === focusId)?.itemId ?? null;
 }
@@ -330,6 +422,8 @@ function transitionToPlaying(
     ...state,
     surface: 'playing',
     surfaceEpoch: state.surfaceEpoch + 1,
+    shelfFrozenCampaignShelf: null,
+    shelfNotice: null,
     endCard: null,
     blockedKeysUntilUp: mergeKeyBarrier(state.blockedKeysUntilUp, state.pressedKeys),
     okBarrierUntilMonoMs: nextBarrier,
@@ -458,6 +552,12 @@ function handleApplySnapshot(
   const nowWallMs = event.nowWallMs ?? snapshot.generatedAtMs;
   const effects: KioskEffect[] = [];
 
+  const incomingCampaignShelf = snapshot.campaignShelf ?? null;
+  const incomingShelfQuota =
+    snapshot.shelfQuota ?? incomingCampaignShelf?.shelfQuota ?? DEFAULT_SHELF_QUOTA;
+  const activeShelfCampaign =
+    state.surface === 'shelf' ? state.shelfFrozenCampaignShelf : incomingCampaignShelf;
+
   let nextState: KioskState = {
     ...state,
     connectionSeq,
@@ -466,6 +566,9 @@ function handleApplySnapshot(
     catalog: snapshot.catalog,
     continueWatching: snapshot.continueWatching,
     playback: snapshot.playback,
+    shelfQuota: incomingShelfQuota,
+    campaignShelf: incomingCampaignShelf,
+    shelfFrozenCampaignShelf: state.surface === 'shelf' ? state.shelfFrozenCampaignShelf : null,
     endedPlaybackId:
       snapshot.playback !== null && snapshot.playback.playbackId === state.endedPlaybackId
         ? state.endedPlaybackId
@@ -474,6 +577,7 @@ function handleApplySnapshot(
       state.shelfFocusId,
       snapshot.catalog,
       snapshot.continueWatching,
+      activeShelfCampaign,
     ),
   };
 
@@ -549,15 +653,19 @@ function handleSelectFailed(
   };
 
   if (pending.returnSurface === 'shelf') {
+    const frozenCampaign = nextBase.campaignShelf;
     return {
       state: {
         ...nextBase,
         surface: 'shelf',
         surfaceEpoch: nextBase.surfaceEpoch + 1,
+        shelfFrozenCampaignShelf: frozenCampaign,
+        shelfNotice: null,
         shelfFocusId: reconcileShelfFocusId(
           pending.returnShelfFocusId,
           nextBase.catalog,
           nextBase.continueWatching,
+          frozenCampaign,
         ),
       },
       effects,
@@ -682,9 +790,17 @@ function handleSyntheticKeyDown(
     return { state, effects };
   }
 
+  const activeCampaign =
+    state.surface === 'shelf' ? state.shelfFrozenCampaignShelf : state.campaignShelf;
+
   const nav: SyntheticNavState = state.syntheticNav ?? {
     surface: state.surface === 'end_card' ? 'end_card' : 'playing',
-    shelfFocusId: reconcileShelfFocusId(null, state.catalog, state.continueWatching),
+    shelfFocusId: reconcileShelfFocusId(
+      null,
+      state.catalog,
+      state.continueWatching,
+      activeCampaign,
+    ),
     focusedBranchRole: null,
   };
 
@@ -692,7 +808,12 @@ function handleSyntheticKeyDown(
     if (event.key === 'UP') {
       const nextNav: SyntheticNavState = {
         surface: 'shelf',
-        shelfFocusId: reconcileShelfFocusId(nav.shelfFocusId, state.catalog, state.continueWatching),
+        shelfFocusId: reconcileShelfFocusId(
+          nav.shelfFocusId,
+          state.catalog,
+          state.continueWatching,
+          activeCampaign,
+        ),
         focusedBranchRole: null,
       };
       effects.push({
@@ -716,6 +837,7 @@ function handleSyntheticKeyDown(
         event.key,
         state.catalog,
         state.continueWatching,
+        activeCampaign,
       );
       return {
         state: {
@@ -727,7 +849,12 @@ function handleSyntheticKeyDown(
     }
 
     if (event.key === 'OK') {
-      const itemId = resolveShelfItemId(nav.shelfFocusId, state.catalog, state.continueWatching);
+      const itemId = resolveShelfItemId(
+        nav.shelfFocusId,
+        state.catalog,
+        state.continueWatching,
+        activeCampaign,
+      );
       if (itemId !== null) {
         effects.push({
           type: 'SYNTHETIC_NAV_CHECK',
@@ -905,10 +1032,13 @@ function handleKeyDown(
         ...state,
         surface: 'shelf',
         surfaceEpoch: state.surfaceEpoch + 1,
+        shelfFrozenCampaignShelf: state.campaignShelf,
+        shelfNotice: null,
         shelfFocusId: reconcileShelfFocusId(
           state.shelfFocusId,
           state.catalog,
           state.continueWatching,
+          state.campaignShelf,
         ),
         blockedKeysUntilUp: mergeKeyBarrier(state.blockedKeysUntilUp, state.pressedKeys),
       };
@@ -947,15 +1077,18 @@ function handleKeyDown(
   }
 
   if (state.surface === 'shelf') {
+    const activeShelfCampaign = state.shelfFrozenCampaignShelf;
     if (event.key === 'UP' || event.key === 'DOWN') {
       return {
         state: {
           ...state,
+          shelfNotice: null,
           shelfFocusId: stepShelfFocus(
             state.shelfFocusId,
             event.key,
             state.catalog,
             state.continueWatching,
+            activeShelfCampaign,
           ),
         },
         effects,
@@ -967,10 +1100,36 @@ function handleKeyDown(
         return { state, effects };
       }
 
+      const campaignEpisode = resolveCampaignEpisodeByFocusId(
+        state.shelfFocusId,
+        activeShelfCampaign,
+      );
+      if (campaignEpisode !== null) {
+        if (campaignEpisode.status === 'unavailable') {
+          return {
+            state: {
+              ...state,
+              shelfNotice: `第 ${campaignEpisode.episodeNo} 集暂不可用，请选其他集数`,
+            },
+            effects,
+          };
+        }
+        if (campaignEpisode.status === 'upcoming') {
+          return {
+            state: {
+              ...state,
+              shelfNotice: `第 ${campaignEpisode.episodeNo} 集将于 ${campaignEpisode.releaseNightId} 19:30 上线`,
+            },
+            effects,
+          };
+        }
+      }
+
       const selectedItemId = resolveShelfItemId(
         state.shelfFocusId,
         state.catalog,
         state.continueWatching,
+        activeShelfCampaign,
       );
       if (selectedItemId === null) {
         return { state, effects };

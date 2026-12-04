@@ -307,9 +307,9 @@ stateDiagram-v2
 ## 六、 务实分阶段交付路线图与发版五条红线测试
 
 > **当前交付进度校准**：
-> * **Phase 1 软件栈已完成并通过 Mac 本地 `pnpm check`（8 文件 / 34 用例全绿）**：已完成 Monorepo、`edge-daemon`（SQLite 五表、Unix Socket、原子导入、`edge-admin`）、`tv-kiosk`（Electron 沙箱、`app://kiosk/media/` Range 流式读盘、1080p 4 动作 UI 与 RVFC 揭幕）、`tools/media` 离线标准化 CLI 与 `deploy/debian` 部署脚本，详见 [README.md](../README.md)。
-> * **仍待 N100 + 客厅真机验收**：阶段一硬件采购与手动切换器接线、Linux x64 原生编译、双人 10 次切源+拔电逃生、N100 1080p60 1 小时硬解、1.5m 老电视光学/字号/响度实测、MS2130 HDCP 与 2.4G `evtest` 摸底、拷入首批 8–12 集样片。
-> * **Phase 2–4 尚未开始编码**：`apps/admin-web`、Tailscale 投递与专题周、PipeWire HDMI 热插拔音频迁移、双槽 `last-good` 外部看门狗、5s 返回逃生热键、片尾分支/逻辑卡与粤语 PTT 伴看。
+> * **已完成并验证（Phase 1 全 4 切片 + Phase 2 切片 2.1–2.5，Mac 本地 `pnpm check` 13 文件 / 52 用例全绿 + `pnpm verify:real-media` 全量 5 条真实样片实测）**：已完成 Monorepo、`edge-daemon`（SQLite Migration 001/002、Unix Socket、回环 Bearer HTTP API、外源 MP4 分块断点投递与响度复测、专题预检与日历排期、原子导入、`edge-admin`）、`apps/admin-web`（3-Tab 响应式编审 PWA 与同源静态托管）、`tv-kiosk`（Electron 沙箱、`app://kiosk/media/` Range 流式读盘、1080p 4 动作 UI、RVFC 揭幕、「今晚专题」直入卡与 `3+1+1+1`/`3+2+1+0` 动态配额）、`tools/media` 离线标准化 CLI 与 `deploy/debian` 部署脚本，详见 [README.md](../README.md)。
+> * **仍待 N100 + 客厅真机验收与联调**：阶段一硬件采购与手动切换器接线、Linux x64 原生编译、双人 10 次切源+拔电逃生、N100 1080p60 1 小时 VA-API 硬解、1.5m 老电视光学/字号/响度实测、MS2130 HDCP 与 2.4G `evtest` 摸底、拷入首批 8–12 集样片、`Tailscale Serve` 可信代理身份联调，以及 3 集专题周真机 5 项验收。
+> * **仍待实现的软件能力（Phase 2 运维补强 + Phase 3–4）**：双轨设备失联/播放异常告警与每周异地极简 JSON 清单备份；片尾 0–2 条证据分支/已发行下集钩子/纵向 `900px` 逻辑卡、可选 15s 粤语前情、1080p 后台截图预览、免开口追问胶囊 + 粤语半双工 PTT + 月度 API 运行时预算硬熔断、子领域毕业复核与 AI 策略建议审批；Linux PipeWire HDMI 音频迁移、`evdev` 5 秒返回逃生热键、独立媒体卷水位淘汰与双槽 `last-good` 外部看门狗；Phase 4 方案 B 软档期（`campaign_soft_slot_claims`）与阶段二融合采集。
 
 ### 6.1 分阶段里程碑（硬件到手即启动，每周硬门禁）
 

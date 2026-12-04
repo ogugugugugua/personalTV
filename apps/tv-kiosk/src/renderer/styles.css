@@ -174,13 +174,13 @@ body {
   top: 150px;
   width: 1180px;
   height: 780px;
-  padding: 44px 48px;
+  padding: 40px 48px;
   background-color: var(--surface-card);
   border: 2px solid rgba(238, 236, 230, 0.16);
   border-radius: 24px;
   display: flex;
   flex-direction: column;
-  gap: 28px;
+  gap: 22px;
   overflow: hidden;
 }
 
@@ -190,11 +190,29 @@ body {
   gap: 10px;
 }
 
+.shelf-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+}
+
 .shelf-heading {
   font-size: 40px;
   line-height: 1.3;
   font-weight: 600;
   color: var(--text-primary);
+}
+
+.shelf-quota-label {
+  padding: 6px 16px;
+  border-radius: 10px;
+  background-color: rgba(238, 236, 230, 0.1);
+  color: var(--text-secondary);
+  font-size: 24px;
+  line-height: 1.3;
+  font-weight: 500;
+  white-space: nowrap;
 }
 
 .shelf-subheading {
@@ -208,7 +226,7 @@ body {
   list-style: none;
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 18px;
   flex: 1;
   overflow: hidden;
 }
@@ -218,16 +236,54 @@ body {
   flex-direction: column;
   justify-content: space-between;
   gap: 12px;
-  padding: 26px 32px;
+  padding: 24px 30px;
   background-color: rgba(20, 24, 32, 0.55);
   border: 4px solid transparent;
   border-radius: 18px;
   transition: background-color 180ms ease-out, border-color 180ms ease-out;
 }
 
+.shelf-card.is-campaign {
+  background-color: rgba(34, 41, 56, 0.78);
+}
+
+.shelf-card.is-unavailable {
+  background-color: rgba(20, 24, 32, 0.38);
+}
+
+.shelf-card.is-unavailable .shelf-card-title,
+.shelf-card.is-upcoming .shelf-card-title {
+  color: var(--text-secondary);
+}
+
+.shelf-card.is-unavailable .shelf-card-tag {
+  background-color: rgba(238, 236, 230, 0.12);
+  color: var(--text-secondary);
+}
+
+.shelf-card.is-upcoming .shelf-card-tag {
+  background-color: rgba(184, 192, 204, 0.14);
+  color: var(--text-secondary);
+}
+
 .shelf-card.is-focused {
   background-color: var(--surface-focused);
   border-color: var(--accent-amber);
+}
+
+.shelf-notice {
+  padding: 14px 24px;
+  border-radius: 14px;
+  background-color: rgba(245, 176, 65, 0.14);
+  border: 2px solid rgba(245, 176, 65, 0.45);
+  font-size: 24px;
+  line-height: 1.35;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.shelf-notice.is-hidden {
+  display: none;
 }
 
 .shelf-card-top {

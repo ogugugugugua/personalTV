@@ -1,8 +1,10 @@
 import type { ReportObservation, SnapshotPayload } from '@laodou/contracts';
 import {
+  CAMPAIGN_TONIGHT_FOCUS_ID,
   CONTINUE_WATCHING_FOCUS_ID,
   createInitialKioskState,
   getShelfFocusOrder,
+  parseCampaignEpisodeFocusNo,
   reduceKioskState,
   type KioskEffect,
   type KioskEvent,
@@ -66,16 +68,32 @@ function computeNextAutoItemId(
   return catalog[(idx + 1) % catalog.length]?.itemId ?? null;
 }
 
-interface ShelfCardView {
+export type ShelfCardVariant = 'regular' | 'campaign' | 'unavailable' | 'upcoming';
+
+export interface ShelfCardView {
   focusId: string;
   tag: string;
   title: string;
   meta: string;
   progressRatio: number;
+  variant: ShelfCardVariant;
 }
 
-function buildShelfCards(state: KioskState): ShelfCardView[] {
-  const focusOrder = getShelfFocusOrder(state.catalog, state.continueWatching);
+export function getActiveShelfCampaign(state: KioskState) {
+  return state.surface === 'shelf' ? state.shelfFrozenCampaignShelf : state.campaignShelf;
+}
+
+export function formatShelfQuotaLabel(state: KioskState): string {
+  const activeCampaign = getActiveShelfCampaign(state);
+  const quota = activeCampaign?.shelfQuota ?? state.shelfQuota;
+  return activeCampaign !== null
+    ? `${quota.familiarSlots}熟 + ${quota.bridgeSlots}桥 + ${quota.noveltySlots}新 + ${quota.campaignSlots}专题`
+    : `${quota.familiarSlots}熟 + ${quota.bridgeSlots}桥 + ${quota.noveltySlots}新`;
+}
+
+export function buildShelfCards(state: KioskState): ShelfCardView[] {
+  const activeCampaign = getActiveShelfCampaign(state);
+  const focusOrder = getShelfFocusOrder(state.catalog, state.continueWatching, activeCampaign);
   const catalogById = new Map(state.catalog.map((item) => [item.itemId, item]));
   const cards: ShelfCardView[] = [];
 
@@ -89,7 +107,80 @@ function buildShelfCards(state: KioskState): ShelfCardView[] {
         title: cw.title,
         meta: `${cw.series ? `${cw.series} · ` : ''}上次看到 ${formatTimeMs(cw.positionMs)} / ${formatTimeMs(cw.durationMs)}`,
         progressRatio: ratio,
+        variant: 'regular',
       });
+      continue;
+    }
+
+    if (focusId === CAMPAIGN_TONIGHT_FOCUS_ID && activeCampaign !== null) {
+      const ep = activeCampaign.tonightEpisode;
+      const prefixTag = activeCampaign.inCatchUpWindow ? '补看专题' : '今晚专题';
+      const catalogMatch = ep.itemId ? catalogById.get(ep.itemId) : undefined;
+      const ratio =
+        catalogMatch && catalogMatch.durationMs > 0
+          ? Math.min(1, Math.max(0, catalogMatch.resumePositionMs / catalogMatch.durationMs))
+          : 0;
+
+      if (ep.status === 'available') {
+        cards.push({
+          focusId,
+          tag: `${prefixTag} · 第 ${ep.episodeNo} 集`,
+          title: `${activeCampaign.title} · ${ep.shortTitle}`,
+          meta: `${ep.questionText} · 按确定键 0 秒直入`,
+          progressRatio: ratio,
+          variant: 'campaign',
+        });
+      } else {
+        cards.push({
+          focusId,
+          tag: `${prefixTag} · 第 ${ep.episodeNo} 集 · 不可用`,
+          title: `${activeCampaign.title} · ${ep.shortTitle}`,
+          meta: '本集暂不可用（保留集号，不自动跳下集）',
+          progressRatio: 0,
+          variant: 'unavailable',
+        });
+      }
+      continue;
+    }
+
+    const epNo = parseCampaignEpisodeFocusNo(focusId);
+    if (epNo !== null && activeCampaign !== null) {
+      const ep = activeCampaign.episodes.find((entry) => entry.episodeNo === epNo);
+      if (!ep) continue;
+      const catalogMatch = ep.itemId ? catalogById.get(ep.itemId) : undefined;
+      const ratio =
+        catalogMatch && catalogMatch.durationMs > 0
+          ? Math.min(1, Math.max(0, catalogMatch.resumePositionMs / catalogMatch.durationMs))
+          : 0;
+
+      if (ep.status === 'available') {
+        cards.push({
+          focusId,
+          tag: `专题 · 第 ${ep.episodeNo} 集`,
+          title: `${activeCampaign.title} · ${ep.shortTitle}`,
+          meta: `${ep.questionText} · 已上线 · 按确定键观看`,
+          progressRatio: ratio,
+          variant: 'campaign',
+        });
+      } else if (ep.status === 'unavailable') {
+        cards.push({
+          focusId,
+          tag: `专题 · 第 ${ep.episodeNo} 集 · 不可用`,
+          title: `${activeCampaign.title} · ${ep.shortTitle}`,
+          meta: '本集暂不可用（保留集号，不自动跳下集）',
+          progressRatio: 0,
+          variant: 'unavailable',
+        });
+      } else {
+        cards.push({
+          focusId,
+          tag: `专题 · 第 ${ep.episodeNo} 集 · 预告`,
+          title: `${activeCampaign.title} · ${ep.shortTitle}`,
+          meta: `${ep.releaseNightId} 19:30 上线 · ${ep.questionText}`,
+          progressRatio: 0,
+          variant: 'upcoming',
+        });
+      }
       continue;
     }
 
@@ -111,13 +202,17 @@ function buildShelfCards(state: KioskState): ShelfCardView[] {
       title: item.title,
       meta: `${seriesLabel} · ${progressLabel}`,
       progressRatio: ratio,
+      variant: 'regular',
     });
   }
 
   return cards;
 }
 
-function sliceVisibleCards(cards: readonly ShelfCardView[], focusedId: string | null): ShelfCardView[] {
+export function sliceVisibleCards(
+  cards: readonly ShelfCardView[],
+  focusedId: string | null,
+): ShelfCardView[] {
   const MAX_VISIBLE = 3;
   if (cards.length <= MAX_VISIBLE) return [...cards];
   const focusedIdx = focusedId ? cards.findIndex((c) => c.focusId === focusedId) : 0;
@@ -141,7 +236,9 @@ function bootKioskRenderer(): void {
   const emptyHeadingEl = getRequiredElement<HTMLElement>('empty-heading');
   const emptyDetailEl = getRequiredElement<HTMLElement>('empty-detail');
   const shelfBackdropEl = getRequiredElement<HTMLElement>('shelf-backdrop');
+  const shelfQuotaLabelEl = getRequiredElement<HTMLElement>('shelf-quota-label');
   const shelfListEl = getRequiredElement<HTMLUListElement>('shelf-list');
+  const shelfNoticeEl = getRequiredElement<HTMLElement>('shelf-notice');
 
   let state: KioskState = createInitialKioskState();
   let connectionState: DaemonConnectionState = 'disconnected';
@@ -236,6 +333,10 @@ function bootKioskRenderer(): void {
     appEl.dataset.connection = connectionState;
     appEl.dataset.daemonEpoch = state.daemonEpoch ?? '';
     appEl.dataset.revision = state.revision !== null ? String(state.revision) : '';
+    const activeCampaign = getActiveShelfCampaign(state);
+    const quota = activeCampaign?.shelfQuota ?? state.shelfQuota;
+    appEl.dataset.campaignActive = activeCampaign !== null ? 'true' : 'false';
+    appEl.dataset.shelfQuota = `${quota.familiarSlots}+${quota.bridgeSlots}+${quota.noveltySlots}+${quota.campaignSlots}`;
 
     // Status overlay only when paused or within auto-advance OK barrier
     const currentItem = playback
@@ -275,11 +376,21 @@ function bootKioskRenderer(): void {
     const shelfOpen = state.surface === 'shelf';
     shelfBackdropEl.classList.toggle('is-hidden', !shelfOpen);
     if (shelfOpen) {
+      shelfQuotaLabelEl.textContent = formatShelfQuotaLabel(state);
+      if (state.shelfNotice) {
+        shelfNoticeEl.textContent = state.shelfNotice;
+        shelfNoticeEl.classList.remove('is-hidden');
+      } else {
+        shelfNoticeEl.textContent = '';
+        shelfNoticeEl.classList.add('is-hidden');
+      }
+
       const cards = sliceVisibleCards(buildShelfCards(state), state.shelfFocusId);
       const fragment = document.createDocumentFragment();
       for (const card of cards) {
         const li = document.createElement('li');
-        li.className = `shelf-card${card.focusId === state.shelfFocusId ? ' is-focused' : ''}`;
+        const variantClass = card.variant !== 'regular' ? ` is-${card.variant}` : '';
+        li.className = `shelf-card${variantClass}${card.focusId === state.shelfFocusId ? ' is-focused' : ''}`;
         li.dataset.focusId = card.focusId;
 
         const top = document.createElement('div');
@@ -505,8 +616,10 @@ function bootKioskRenderer(): void {
   });
 }
 
-if (document.readyState === 'loading') {
-  window.addEventListener('DOMContentLoaded', bootKioskRenderer, { once: true });
-} else {
-  bootKioskRenderer();
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+  if (document.readyState === 'loading') {
+    window.addEventListener('DOMContentLoaded', bootKioskRenderer, { once: true });
+  } else {
+    bootKioskRenderer();
+  }
 }

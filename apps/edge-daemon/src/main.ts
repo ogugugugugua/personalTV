@@ -87,6 +87,7 @@ export async function startEdgeDaemon(config: EdgeDaemonConfig): Promise<EdgeDae
     const repository = new EdgeRepository(db);
     const phase2Repository = new Phase2Repository(db);
     const playoutService = new PlayoutService(repository, {
+      phase2Repository,
       ...(config.daemonEpoch !== undefined ? { daemonEpoch: config.daemonEpoch } : {}),
       ...(config.nowMs !== undefined ? { nowMs: config.nowMs } : {}),
       ...(config.generateId !== undefined ? { generateId: config.generateId } : {}),
